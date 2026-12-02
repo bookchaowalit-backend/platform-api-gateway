@@ -325,29 +325,66 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                 extra_headers={"Retry-After": str(retry_after)},
             )
 
-        if self.headers.get("Transfer-Encoding") is not None:
-            return self._error(411, "chunked request bodies are not supported", request_id)
-        raw_lengths = {value.strip() for value in self.headers.get_all("Content-Length", [])}
-        if len(raw_lengths) > 1:
-            return self._error(400, "invalid content length", request_id)
-        raw_length = raw_lengths.pop() if raw_lengths else "0"
-        if not CONTENT_LENGTH_RE.fullmatch(raw_length):
-            return self._error(400, "invalid content length", request_id)
-        length = int(raw_length)
-        if length > self.state.config.max_body_bytes:
-            return self._error(413, "request body too large", request_id)
-        body = self.rfile.read(length) if length else b""
-        self._body_consumed = True
-        if len(body) != length:
-            return self._error(400, "incomplete request body", request_id)
-        return self._forward(request_id, lambda: self._proxy(path, body, request_id, subject_hash))
+        return self._forward(
+            request_id,
+            lambda body: self._proxy(path, body, request_id, subject_hash),
+            body_limit=self.state.config.max_body_bytes,
+        )
 
-    def _forward(self, request_id: str, send: Callable[[], int]) -> int:
+    def _request_body_length(self, request_id: str, body_limit: int) -> int | None:
+        if self.headers.get("Transfer-Encoding") is not None:
+            self._error(411, "chunked request bodies are not supported", request_id)
+            return None
+        raw_lengths = {value.strip() for value in self.headers.get_all("Content-Length", [])}
+        raw_length = next(iter(raw_lengths), "0")
+        if len(raw_lengths) > 1 or not CONTENT_LENGTH_RE.fullmatch(raw_length):
+            self._error(400, "invalid content length", request_id)
+            return None
+        length = int(raw_length)
+        if length > body_limit:
+            self._error(413, "request body too large", request_id)
+            return None
+        return length
+
+    def _receive_body(self, length: int) -> bytes:
+        if not length:
+            return b""
+        deadline = time.monotonic() + self.state.config.request_body_timeout_seconds
+        socket_timeout = self.connection.gettimeout()
+        body = bytearray()
+        try:
+            while len(body) < length:
+                remaining_time = deadline - time.monotonic()
+                if remaining_time <= 0:
+                    raise TimeoutError
+                self.connection.settimeout(remaining_time)
+                # read1 does at most one underlying read, so each wait uses the same deadline.
+                chunk = self.rfile.read1(min(length - len(body), 64 * 1024))
+                if not chunk:
+                    break
+                body.extend(chunk)
+        finally:
+            self.connection.settimeout(socket_timeout)
+        return bytes(body)
+
+    def _forward(self, request_id: str, send: Callable[[bytes], int], *, body_limit: int | None = None) -> int:
+        length = self._request_body_length(request_id, body_limit) if body_limit is not None else 0
+        if length is None:
+            return self._last_status
         with self.state.upstream_capacity.slot(self._system) as overload_scope:
             if overload_scope is not None:
                 self._overload_scope = overload_scope
                 return self._error(503, "upstream capacity reached", request_id, extra_headers={"Retry-After": "1"})
-            return send()
+            if body_limit is None:
+                return send(b"")  # public OpenAPI forwards no request body
+            try:
+                body = self._receive_body(length)
+            except TimeoutError:
+                return self._error(408, "request body timeout", request_id)
+            if len(body) != length:
+                return self._error(400, "incomplete request body", request_id)
+            self._body_consumed = True
+            return send(body)
 
     def _proxy(self, path: str, body: bytes, request_id: str, subject_hash: str) -> int:
         upstream_url = f"{self.state.config.upstream_base_url}{path}"

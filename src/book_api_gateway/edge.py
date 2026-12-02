@@ -191,7 +191,7 @@ def handle_v1(h: GatewayRequestHandler, edge: EdgeSettings, request_id: str, pat
         allowed, retry_after = edge.subject_limiter.allow("public:" + client)
         if not allowed:
             return h._error(429, "rate limit exceeded", request_id, extra_headers={"Retry-After": str(retry_after)})
-        return h._forward(request_id, lambda: _proxy(h, edge, route, target, b"", request_id, public=True))
+        return h._forward(request_id, lambda body: _proxy(h, edge, route, target, body, request_id, public=True))
 
     scheme, _, token = h.headers.get("Authorization", "").partition(" ")
     try:
@@ -209,35 +209,15 @@ def handle_v1(h: GatewayRequestHandler, edge: EdgeSettings, request_id: str, pat
     if not allowed:
         return h._error(429, "rate limit exceeded", request_id, extra_headers={"Retry-After": str(retry_after)})
 
-    body = _read_body(h, route, request_id)
-    if body is None:
-        return h._last_status
-    return h._forward(request_id, lambda: _proxy(h, edge, route, target, body, request_id))
+    return h._forward(
+        request_id,
+        lambda body: _proxy(h, edge, route, target, body, request_id),
+        body_limit=_body_limit(h, route),
+    )
 
 
 def _body_limit(h: GatewayRequestHandler, route: Route) -> int:
     return route.max_body_bytes or h.state.config.max_body_bytes
-
-
-def _read_body(h: GatewayRequestHandler, route: Route, request_id: str) -> bytes | None:
-    if h.headers.get("Transfer-Encoding") is not None:
-        h._error(411, "chunked request bodies are not supported", request_id)
-        return None
-    lengths = {v.strip() for v in h.headers.get_all("Content-Length", [])}
-    raw = lengths.pop() if len(lengths) == 1 else "0" if not lengths else ""
-    if not CONTENT_LENGTH_RE.fullmatch(raw):
-        h._error(400, "invalid content length", request_id)
-        return None
-    length = int(raw)
-    if length > _body_limit(h, route):
-        h._error(413, "request body too large", request_id)
-        return None
-    body = h.rfile.read(length) if length else b""
-    h._body_consumed = True
-    if len(body) != length:
-        h._error(400, "incomplete request body", request_id)
-        return None
-    return body
 
 
 def _proxy(h: GatewayRequestHandler, edge: EdgeSettings, route: Route, target: str, body: bytes,
