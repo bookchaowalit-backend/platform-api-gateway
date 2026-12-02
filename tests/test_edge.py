@@ -3,20 +3,22 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
-
-from jwt_fixtures import TestKey, claims
 
 from book_api_gateway.config import GatewayConfig
 from book_api_gateway.edge import EdgeSettings
 from book_api_gateway.jwt_verify import IssuerKeys, TokenVerifier
 from book_api_gateway.routes import Route
 from book_api_gateway.server import create_server
+from jwt_fixtures import TestKey, claims
 
 ISS = "https://issuer.test"
 SECRET = "edge-secret-for-tests"
@@ -68,6 +70,10 @@ class Upstream(BaseHTTPRequestHandler):
             return
         self.server.records.append({"method": self.command, "path": self.path, "body": body,
                                     "headers": {k.lower(): v for k, v in self.headers.items()}})
+        if hold := self.server.holds.get(self.path):
+            entered, release = hold
+            entered.set()
+            release.wait(timeout=2)
         status = 404 if self.path.startswith("/missing") else 201 if self.command == "POST" else 200
         payload = json.dumps({"path": self.path, "status": status}).encode()
         self.send_response(status)
@@ -110,6 +116,7 @@ class Edge(unittest.TestCase):
         cls.other = TestKey("k1")
         cls.upstream = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
         cls.upstream.records = []
+        cls.upstream.holds = {}
         threading.Thread(target=cls.upstream.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
 
     @classmethod
@@ -119,12 +126,14 @@ class Edge(unittest.TestCase):
 
     def setUp(self):
         self.upstream.records.clear()
+        self.upstream.holds.clear()
         self.events = []
         base = f"http://127.0.0.1:{self.upstream.server_port}"
         keys = IssuerKeys(ISS + "/jwks", fetch=lambda _u: {"keys": [self.key.jwk()]})
         edge = EdgeSettings(
             routes={"habits": Route("habits", base, "127.0.0.1"),
-                    "docs": Route("docs", base, "127.0.0.1", max_body_bytes=DOCS_LIMIT)},
+                    "docs": Route("docs", base, "127.0.0.1", max_body_bytes=DOCS_LIMIT),
+                    "tasks": Route("tasks", base, "127.0.0.1")},
             verifier=TokenVerifier({ISS: keys}),
             edge_secret=SECRET,
             subject_limit_per_minute=5,
@@ -132,7 +141,9 @@ class Edge(unittest.TestCase):
             upstream_timeout_seconds=2.0,
             assertion_master=self.MASTER,
         )
-        self.gateway = create_server(GatewayConfig(), telemetry_sink=self.events.append, edge=edge)
+        with mock.patch.dict(os.environ, {"GATEWAY_MAX_IN_FLIGHT": "2", "GATEWAY_MAX_IN_FLIGHT_PER_SYSTEM": "1"},
+                             clear=True):
+            self.gateway = create_server(GatewayConfig.from_env(), telemetry_sink=self.events.append, edge=edge)
         threading.Thread(target=self.gateway.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.gateway.server_port}"
 
@@ -158,6 +169,40 @@ class Edge(unittest.TestCase):
 
     def good(self, **kw):
         return self.key.sign(claims(issuer=ISS, **kw))
+
+    def test_upstream_capacity_isolated_by_system_and_bounded_per_process(self):
+        habits_entered, docs_entered, release = (threading.Event() for _ in range(3))
+        self.upstream.holds.update({"/habits-job": (habits_entered, release), "/docs-job": (docs_entered, release)})
+        token = self.good()
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            first = workers.submit(self.call, "/v1/habits/habits-job", token=token)
+            try:
+                self.assertTrue(habits_entered.wait(timeout=1))
+                status, headers, body = self.call("/v1/habits/openapi.json")
+                self.assertEqual(status, 503)
+                self.assertEqual(headers["Retry-After"], "1")
+                self.assertEqual(json.loads(body)["error"], "upstream capacity reached")
+                self.assertEqual(self.call("/v1/habits/save", token=token, method="POST", body=b"{}")[0], 503)
+                self.assertEqual(self.call("/v1/docs/item", token=token)[0], 200)
+
+                second = workers.submit(self.call, "/v1/docs/docs-job", token=token)
+                self.assertTrue(docs_entered.wait(timeout=1))
+                self.assertEqual(self.call("/v1/tasks/list", token=token)[0], 503)
+                self.assertEqual(self.call("/healthz", edge=False)[0], 200)
+                self.assertEqual(self.call("/readyz", edge=False)[0], 200)
+                self.assertCountEqual([row["path"] for row in self.upstream.records], ["/habits-job", "/item", "/docs-job"])
+            finally:
+                release.set()
+            self.assertEqual(first.result(timeout=2)[0], 200)
+            self.assertEqual(second.result(timeout=2)[0], 200)
+
+        self.assertEqual(self.call("/v1/habits/openapi.json")[0], 200)
+        deadline = time.monotonic() + 1
+        while sum("overload_scope" in event for event in self.events) < 3 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertCountEqual([event["overload_scope"] for event in self.events if "overload_scope" in event],
+                              ["system", "system", "global"])
 
     def test_ac1_valid_token_reaches_upstream_unchanged(self):
         token = self.good()

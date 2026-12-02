@@ -66,9 +66,17 @@ Ingress hardening:
 | 429 | `too many failed authentication attempts` | Client IP exceeded `AUTH_FAILURE_LIMIT_PER_MINUTE` wrong tokens (`Retry-After`) |
 | 502 | `upstream unavailable`, `upstream response too large` | Upstream error, redirect or oversize body; upstream bodies are not relayed |
 | 503 | `gateway authentication unavailable` | No gateway token configured (fails closed) |
+| 503 | `upstream capacity reached` | Process or target system has no free forwarding slot (`Retry-After: 1`) |
 | 504 | `upstream timeout` | Upstream exceeded `UPSTREAM_TIMEOUT_SECONDS` |
 
 Every error body is `{"error": "<message>", "request_id": "<id>"}`.
+
+`GATEWAY_MAX_IN_FLIGHT` defaults to 16 forwards per process.
+`GATEWAY_MAX_IN_FLIGHT_PER_SYSTEM` defaults to 4, capped by the process limit
+when no explicit per-system value is supplied. These limits cover pilot
+traffic as one system, plus both authenticated and public OpenAPI forwards
+on the edge. The gateway checks capacity after validating the request body
+and returns overload before contacting the upstream.
 
 ## Telemetry
 
@@ -77,6 +85,7 @@ Every error body is `{"error": "<message>", "request_id": "<id>"}`.
 `other`), request ID, status, latency and (for authenticated calls) a short
 subject hash. It never contains authorization headers, request bodies, query
 values or upstream response bodies.
+Capacity refusals include `overload_scope` with `global` or `system`.
 
 ## Edge routes (`/v1/`, SPEC-001)
 
@@ -97,6 +106,7 @@ and acceptance criteria are in [docs/specs/001-edge-gateway.md](docs/specs/001-e
 | Token | RS256 (`kid`, or each published key when the token has none), trusted `iss` (`GATEWAY_TRUSTED_ISSUERS`: issuer → JWKS URL), valid signature, `exp`/`nbf`/`iat` within 60 s skew, `sub` and `aud` present | 401 (`WWW-Authenticate: Bearer`); 503 when no key of the issuer can be loaded |
 | Subject limit | per `iss`+`sub`, default 120/min | 429 with `Retry-After` |
 | Body | ≤ 1 MiB, no chunked encoding | 411 / 413 / 400 |
+| Forwarding capacity | Per-process and per-system in-flight limits | 503 with `Retry-After` |
 
 The one tokenless path is `GET`/`HEAD /v1/<system>/openapi.json` (the cells' public OpenAPI
 document, read by the MCP hub's `describe_cell`): edge lock and path rules still apply, it is

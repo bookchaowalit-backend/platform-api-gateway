@@ -261,13 +261,16 @@ class GatewayTests(unittest.TestCase):
     def test_upstream_timeout_returns_sanitized_504(self) -> None:
         self.upstream.mode = "sleep"
         base_url = self.start_gateway(timeout=0.05)
-        status, _headers, payload = call(
-            f"{base_url}/api/demo/slow", headers={"Authorization": f"Bearer {self.token}"}
-        )
+        headers = {"Authorization": f"Bearer {self.token}"}
 
-        self.assertEqual(status, 504)
-        self.assertEqual(payload["error"], "upstream timeout")
-        self.assertNotIn("Traceback", json.dumps(payload))
+        for _ in range(4):
+            status, _headers, payload = call(f"{base_url}/api/demo/slow", headers=headers)
+            self.assertEqual(status, 504)
+            self.assertEqual(payload["error"], "upstream timeout")
+            self.assertNotIn("Traceback", json.dumps(payload))
+
+        self.upstream.mode = "ok"
+        self.assertEqual(call(f"{base_url}/api/demo/ok", headers=headers)[0], 200)
 
     def test_upstream_failure_and_redirect_are_sanitized(self) -> None:
         self.upstream.mode = "error"
@@ -423,6 +426,19 @@ class GatewayTests(unittest.TestCase):
         for value in (float("nan"), float("inf")):
             with self.assertRaises(ConfigError):
                 GatewayConfig(api_token=self.token, upstream_timeout_seconds=value)
+
+    def test_upstream_capacity_configuration(self) -> None:
+        with mock.patch.dict(os.environ, {"GATEWAY_MAX_IN_FLIGHT": "2"}, clear=True):
+            config = GatewayConfig.from_env()
+            self.assertEqual((config.max_in_flight, config.max_in_flight_per_system), (2, 2))
+        for overrides in (
+            {"GATEWAY_MAX_IN_FLIGHT": "0"},
+            {"GATEWAY_MAX_IN_FLIGHT_PER_SYSTEM": "0"},
+            {"GATEWAY_MAX_IN_FLIGHT": "2", "GATEWAY_MAX_IN_FLIGHT_PER_SYSTEM": "3"},
+        ):
+            with self.subTest(overrides=overrides), mock.patch.dict(os.environ, overrides, clear=True):
+                with self.assertRaises(ConfigError):
+                    GatewayConfig.from_env()
 
 
 class RecordingUpstreamIsolationTests(unittest.TestCase):
