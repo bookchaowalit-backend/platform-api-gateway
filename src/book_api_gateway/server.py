@@ -12,7 +12,7 @@ import sys
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -22,7 +22,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from .config import GatewayConfig
 from .edge import METHODS as EDGE_METHODS
 from .edge import EdgeSettings, handle_v1
-from .limiter import FixedWindowRateLimiter
+from .limiter import FixedWindowRateLimiter, UpstreamCapacity
 
 REQUEST_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 CONTENT_LENGTH_RE = re.compile(r"[0-9]{1,19}")
@@ -111,8 +111,10 @@ class GatewayState:
     auth_failure_limiter: FixedWindowRateLimiter | None = None
     # SPEC-001 /v1/<system>/… routes; None runs the pilot only.
     edge: EdgeSettings | None = None
+    upstream_capacity: UpstreamCapacity = field(init=False)
 
     def __post_init__(self) -> None:
+        self.upstream_capacity = UpstreamCapacity(self.config.max_in_flight, self.config.max_in_flight_per_system)
         if self.auth_failure_limiter is None:
             self.auth_failure_limiter = FixedWindowRateLimiter(self.config.auth_failure_limit_per_minute)
         if self.opener is None:
@@ -338,7 +340,14 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
         self._body_consumed = True
         if len(body) != length:
             return self._error(400, "incomplete request body", request_id)
-        return self._proxy(path, body, request_id, subject_hash)
+        return self._forward(request_id, lambda: self._proxy(path, body, request_id, subject_hash))
+
+    def _forward(self, request_id: str, send: Callable[[], int]) -> int:
+        with self.state.upstream_capacity.slot(self._system) as overload_scope:
+            if overload_scope is not None:
+                self._overload_scope = overload_scope
+                return self._error(503, "upstream capacity reached", request_id, extra_headers={"Retry-After": "1"})
+            return send()
 
     def _proxy(self, path: str, body: bytes, request_id: str, subject_hash: str) -> int:
         upstream_url = f"{self.state.config.upstream_base_url}{path}"
@@ -390,6 +399,7 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
         self._last_status = 500
         self._subject_hash: str | None = None
         self._system: str | None = None
+        self._overload_scope: str | None = None
         self._body_consumed = False
         try:
             self._dispatch(request_id)
@@ -410,6 +420,8 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                 event["subject_hash"] = self._subject_hash
             if self._system is not None:
                 event["system"] = self._system
+            if self._overload_scope is not None:
+                event["overload_scope"] = self._overload_scope
             try:
                 self.state.telemetry_sink(event)
             except Exception:  # noqa: BLE001, S110 - telemetry must never break a request

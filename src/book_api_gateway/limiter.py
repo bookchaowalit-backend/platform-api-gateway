@@ -5,7 +5,44 @@ from __future__ import annotations
 import math
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+
+
+class UpstreamCapacity:
+    """Admit forwards without waiting and reserve capacity for other systems."""
+
+    def __init__(self, limit: int, per_system: int) -> None:
+        self.limit = limit
+        self.per_system = per_system
+        self._active = 0
+        self._by_system: dict[str | None, int] = {}
+        self._lock = threading.Lock()
+
+    @contextmanager
+    def slot(self, system: str | None) -> Iterator[str | None]:
+        """Yield the scope of an overload, or None while holding a slot."""
+        rejection = None
+        with self._lock:
+            active_for_system = self._by_system.get(system, 0)
+            if self._active >= self.limit:
+                rejection = "global"
+            elif active_for_system >= self.per_system:
+                rejection = "system"
+            else:
+                self._active += 1
+                self._by_system[system] = active_for_system + 1
+        try:
+            yield rejection
+        finally:
+            if rejection is None:
+                with self._lock:
+                    self._active -= 1
+                    remaining = self._by_system[system] - 1
+                    if remaining:
+                        self._by_system[system] = remaining
+                    else:
+                        del self._by_system[system]
 
 
 class FixedWindowRateLimiter:

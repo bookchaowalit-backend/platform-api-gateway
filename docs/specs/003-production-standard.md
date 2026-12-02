@@ -23,6 +23,8 @@ the value lives, and `scripts/check.sh` fails when a route lacks one.
 | Owner repository, kind | — | hub registry `online-systems.yaml` (same id) |
 | Body limit, request and response | 1 MiB (`MAX_BODY_BYTES`); per route up to 16 MiB | `routes.json` `limits` (knowledge 16 MiB) |
 | Upstream timeout | 30 s (`GATEWAY_UPSTREAM_TIMEOUT_SECONDS`) | gateway env |
+| Concurrent forwards per process | 16 (`GATEWAY_MAX_IN_FLIGHT`) | gateway env |
+| Concurrent forwards per system | 4, capped by the process limit by default (`GATEWAY_MAX_IN_FLIGHT_PER_SYSTEM`) | gateway env |
 | Rate limit per subject | 120 / min (`GATEWAY_SUBJECT_LIMIT_PER_MINUTE`) | gateway env |
 | Failed-token limit per client IP | 10 / min, then 429 (`GATEWAY_FAILURE_LIMIT_PER_MINUTE`) | gateway env |
 | Edge rate limit per colo + IP | 60 / 10 s | Cloudflare rule `http_ratelimit` |
@@ -60,6 +62,10 @@ inventory), set the mode back to `report`, or remove the route. No step deletes 
 - Gateway log (one JSON line per request): `event`, `route`, `system`, `method`, `status`,
   `latency_ms`, `request_id`, `subject_hash` (16 hex of `sha256(iss \n sub)`); never the path tail,
   query, body or token.
+- Capacity refusals log `overload_scope` as `global` or `system`. A refusal returns
+  503 with `Retry-After: 1` before starting the forward. Check the refusal rate,
+  buffered response sizes and gateway latency on staging with representative
+  concurrent reads and writes before applying these defaults to production.
 - Service log (report/enforce): `gateway_assertion result=<valid|missing|invalid> method=… path=<family>`.
 - Daily report (platform-uptime-worker `gateway-report.ts`, 01:00 UTC to Telegram): requests per route
   over 24 h by 401/403/429/4xx/5xx from Cloudflare analytics of the gateway host, read-only token

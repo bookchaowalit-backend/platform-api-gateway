@@ -173,6 +173,7 @@ def handle_v1(h: GatewayRequestHandler, edge: EdgeSettings, request_id: str, pat
         return h._error(404, "route not found", request_id)
     route, rest = found
     h._system = route.system
+    target = rest + (f"?{query}" if query else "")
 
     peer = h.client_address[0]
     forwarded = h.headers.get("CF-Connecting-IP", "").strip()
@@ -190,7 +191,7 @@ def handle_v1(h: GatewayRequestHandler, edge: EdgeSettings, request_id: str, pat
         allowed, retry_after = edge.subject_limiter.allow("public:" + client)
         if not allowed:
             return h._error(429, "rate limit exceeded", request_id, extra_headers={"Retry-After": str(retry_after)})
-        return _proxy(h, edge, route, rest + (f"?{query}" if query else ""), b"", request_id, public=True)
+        return h._forward(request_id, lambda: _proxy(h, edge, route, target, b"", request_id, public=True))
 
     scheme, _, token = h.headers.get("Authorization", "").partition(" ")
     try:
@@ -211,7 +212,7 @@ def handle_v1(h: GatewayRequestHandler, edge: EdgeSettings, request_id: str, pat
     body = _read_body(h, route, request_id)
     if body is None:
         return h._last_status
-    return _proxy(h, edge, route, rest + (f"?{query}" if query else ""), body, request_id)
+    return h._forward(request_id, lambda: _proxy(h, edge, route, target, body, request_id))
 
 
 def _body_limit(h: GatewayRequestHandler, route: Route) -> int:
