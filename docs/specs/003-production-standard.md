@@ -23,8 +23,9 @@ the value lives, and `scripts/check.sh` fails when a route lacks one.
 | Owner repository, kind | — | hub registry `online-systems.yaml` (same id) |
 | Body limit, request and response | 1 MiB (`MAX_BODY_BYTES`); per route up to 16 MiB | `routes.json` `limits` (knowledge 16 MiB) |
 | Upstream timeout | 30 s (`GATEWAY_UPSTREAM_TIMEOUT_SECONDS`) | gateway env |
-| Concurrent forwards per process | 16 (`GATEWAY_MAX_IN_FLIGHT`) | gateway env |
-| Concurrent forwards per system | 4, capped by the process limit by default (`GATEWAY_MAX_IN_FLIGHT_PER_SYSTEM`) | gateway env |
+| Request body read deadline | 30 s total after admission (`GATEWAY_REQUEST_BODY_TIMEOUT_SECONDS`) | gateway env |
+| Concurrent admitted requests per process | 16 (`GATEWAY_MAX_IN_FLIGHT`) | gateway env |
+| Concurrent admitted requests per system | 4, capped by the process limit by default (`GATEWAY_MAX_IN_FLIGHT_PER_SYSTEM`) | gateway env |
 | Rate limit per subject | 120 / min (`GATEWAY_SUBJECT_LIMIT_PER_MINUTE`) | gateway env |
 | Failed-token limit per client IP | 10 / min, then 429 (`GATEWAY_FAILURE_LIMIT_PER_MINUTE`) | gateway env |
 | Edge rate limit per colo + IP | 60 / 10 s | Cloudflare rule `http_ratelimit` |

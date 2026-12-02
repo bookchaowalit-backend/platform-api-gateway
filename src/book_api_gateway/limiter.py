@@ -10,7 +10,7 @@ from contextlib import contextmanager
 
 
 class UpstreamCapacity:
-    """Admit forwards without waiting and reserve capacity for other systems."""
+    """Admit proxy requests without waiting and reserve capacity for other systems."""
 
     def __init__(self, limit: int, per_system: int) -> None:
         self.limit = limit

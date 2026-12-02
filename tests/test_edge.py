@@ -184,7 +184,9 @@ class Edge(unittest.TestCase):
                 self.assertEqual(status, 503)
                 self.assertEqual(headers["Retry-After"], "1")
                 self.assertEqual(json.loads(body)["error"], "upstream capacity reached")
-                self.assertEqual(self.call("/v1/habits/save", token=token, method="POST", body=b"{}")[0], 503)
+                status, headers, _ = self.call("/v1/habits/save", token=token, method="POST", body=b"{}")
+                self.assertEqual(status, 503)
+                self.assertEqual(headers.get("Connection"), "close")
                 self.assertEqual(self.call("/v1/docs/item", token=token)[0], 200)
 
                 second = workers.submit(self.call, "/v1/docs/docs-job", token=token)
