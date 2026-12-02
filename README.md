@@ -18,9 +18,10 @@ rejects requests that did not come through Cloudflare (`X-Gateway-Edge`), verifi
 tokens from the trusted issuers (platform-identity, empire-platform, Solo Web) against their JWKS,
 limits failed tokens per client IP and requests per subject, adds `X-Request-ID`, HSTS and
 `nosniff`, and passes the caller's token through so each service keeps its own audience and
-scope checks. Routes come from `routes.json`, generated from the hub registry with
-`scripts/generate_routes.py --registry <online-systems.yaml>` and committed; the gateway never
-reads the hub. Requirements and acceptance criteria:
+scope checks. `assertion-status.json` records which routes the gateway has admitted.
+`scripts/generate_routes.py --registry <online-systems.yaml>` resolves those routes' origins from
+the hub registry and writes `routes.json` for review and commit. The gateway reads the committed
+table at runtime. Requirements and acceptance criteria:
 [docs/specs/001-edge-gateway.md](docs/specs/001-edge-gateway.md); surface: [API.md](API.md).
 Consumers move one at a time; the direct service URLs keep working until a cutover is recorded.
 Services prove a request came through the gateway with SPEC-002
