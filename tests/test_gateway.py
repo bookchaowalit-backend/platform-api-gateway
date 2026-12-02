@@ -436,9 +436,12 @@ class GatewayTests(unittest.TestCase):
             {"GATEWAY_MAX_IN_FLIGHT_PER_SYSTEM": "0"},
             {"GATEWAY_MAX_IN_FLIGHT": "2", "GATEWAY_MAX_IN_FLIGHT_PER_SYSTEM": "3"},
         ):
-            with self.subTest(overrides=overrides), mock.patch.dict(os.environ, overrides, clear=True):
-                with self.assertRaises(ConfigError):
-                    GatewayConfig.from_env()
+            with (
+                self.subTest(overrides=overrides),
+                mock.patch.dict(os.environ, overrides, clear=True),
+                self.assertRaises(ConfigError),
+            ):
+                GatewayConfig.from_env()
 
 
 class RecordingUpstreamIsolationTests(unittest.TestCase):

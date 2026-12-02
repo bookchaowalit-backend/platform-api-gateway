@@ -13,12 +13,13 @@ from unittest import mock
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from jwt_fixtures import TestKey, claims
+
 from book_api_gateway.config import GatewayConfig
 from book_api_gateway.edge import EdgeSettings
 from book_api_gateway.jwt_verify import IssuerKeys, TokenVerifier
 from book_api_gateway.routes import Route
 from book_api_gateway.server import create_server
-from jwt_fixtures import TestKey, claims
 
 ISS = "https://issuer.test"
 SECRET = "edge-secret-for-tests"
