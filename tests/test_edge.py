@@ -283,6 +283,24 @@ class Edge(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertEqual(self.call("/healthz", edge=False)[0], 200)
 
+    def test_edge_readiness_uses_only_the_route_table(self):
+        state = self.gateway.gateway_state
+        state.upstream_probe = lambda: self.fail("edge readiness must not probe the pilot")
+        assert state.edge is not None
+        for ready in (True, False):
+            with self.subTest(ready=ready):
+                if not ready:
+                    state.edge.routes.clear()
+                status, headers, body = self.call("/readyz", edge=False)
+                payload = json.loads(body)
+                self.assertEqual(status, 200 if ready else 503)
+                self.assertEqual(headers["Cache-Control"], "no-store")
+                self.assertEqual(payload["readiness_check"], "route_table")
+                self.assertIs(payload["route_table_ready"], ready)
+                self.assertIs(payload["upstream_reachable"], ready)
+        self.assertEqual(self.call("/healthz", edge=False)[0], 200)
+        self.assertEqual(self.upstream.records, [])
+
     def test_ac4_unknown_system_and_unsafe_paths(self):
         self.assertEqual(self.call("/v1/nope/x", token=self.good())[0], 404)
         for path in ("/v1/habits/../admin", "/v1/habits/%2e%2e/admin", "/v1/habits/a%2fb", "/v1/habits/a%00"):

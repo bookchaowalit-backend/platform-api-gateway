@@ -158,7 +158,9 @@ class GatewayTests(unittest.TestCase):
 
         self.assertEqual(status, 200)
         self.assertEqual(payload["status"], "ok")
+        self.assertEqual(payload["readiness_check"], "upstream_tcp")
         self.assertTrue(payload["upstream_reachable"])
+        self.assertNotIn("route_table_ready", payload)
         self.assertEqual(self.upstream.records, [], "readiness must not send upstream HTTP requests")
 
     def test_readyz_is_503_when_upstream_down_but_healthz_stays_200(self) -> None:

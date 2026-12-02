@@ -274,16 +274,23 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                     "auth_configured": auth_configured,
                 }
                 return self._send_json(200, payload, request_id)
-            # Readiness: only route traffic here when /api/* can succeed.
-            # The edge has many upstreams and each answers for itself; readiness is the route table.
-            upstream_reachable = bool(self.state.edge.routes) if self.state.edge else self.state.upstream_probe()
-            ready = auth_configured and upstream_reachable
+            edge = self.state.edge
+            if edge is None:
+                readiness_check = "upstream_tcp"
+                dependency_ready = self.state.upstream_probe()
+            else:
+                readiness_check = "route_table"
+                dependency_ready = bool(edge.routes)
+            ready = auth_configured and dependency_ready
             payload = {
                 "contract": "book-api-gateway.v1",
                 "status": "ok" if ready else "not_ready",
                 "auth_configured": auth_configured,
-                "upstream_reachable": upstream_reachable,
+                "readiness_check": readiness_check,
+                "upstream_reachable": dependency_ready,  # v1 compatibility alias in edge mode
             }
+            if edge is not None:
+                payload["route_table_ready"] = dependency_ready
             return self._send_json(200 if ready else 503, payload, request_id)
 
         if not path.startswith("/api/") or path == "/api/":

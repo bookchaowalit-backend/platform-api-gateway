@@ -6,7 +6,7 @@
 BASE_URL defaults to $GATEWAY_URL, else https://gateway.bookchaowalit.com; --routes defaults to this
 checkout's routes.json (deploy.sh passes the deployed ref's table).
 
-Checks: /healthz 200; every route's tokenless /openapi.json (the one tokenless path) reaches its
+Checks: /healthz and /readyz 200; every route's tokenless /openapi.json (the one tokenless path) reaches its
 service (not the gateway's own 404, not 5xx);
 three sample routes answer a tokenless call with 401 (the token check is on; more would trip the
 failed-token limit of 10 per minute per IP); an unknown route is 404. Exit 1 on any miss.
@@ -48,6 +48,8 @@ def main() -> int:
     failures = []
     if (code := status("/healthz")) != 200:
         failures.append(f"/healthz {code}")
+    if (code := status("/readyz")) != 200:
+        failures.append(f"/readyz {code}")
     for system in sorted(routes):
         code = status(f"/v1/{system}/openapi.json")
         # An upstream may hide its docs (its own 404); the route must exist (not the gateway's -404),

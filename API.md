@@ -7,17 +7,24 @@ machine-readable interface list is `interfaces` in [`contract.json`](contract.js
 | ID | Method | Path | Authentication | Downstream behavior |
 |---|---|---|---|---|
 | `api-gateway.http.healthz` | `GET` | `/healthz` | Public | No upstream call; reports process health |
-| `api-gateway.http.readyz` | `GET` | `/readyz` | Public | TCP connect to the upstream (no HTTP request); 503 when not ready |
+| `api-gateway.http.readyz` | `GET` | `/readyz` | Public | Pilot TCP or edge route-table check, 503 on failure |
 | `api-gateway.http.proxy` | `GET`, `POST` | `/api/*` | `Authorization: Bearer <configured token>` | Proxies to the configured, allow-listed upstream |
 | `api-gateway.http.edge` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` | `/v1/<system>/*` | `X-Gateway-Edge` (added by Cloudflare) and `Authorization: Bearer <RS256 token>` from a trusted issuer | Proxies to the system's registry URL from `routes.json`; the token is forwarded for the service's own audience and scope checks |
 
 `/healthz` is liveness only and always returns 200 with
 `{"contract": "book-api-gateway.v1", "status": "ok", "auth_configured": <bool>}`.
-`/readyz` adds `"upstream_reachable": <bool>` and returns 200 with
-`"status": "ok"` only when a gateway token is configured and a TCP connection
-to the upstream host and port succeeds within `min(UPSTREAM_TIMEOUT_SECONDS, 1)`
-seconds; otherwise 503 with `"status": "not_ready"`. The upstream address is
-never included. Other methods on these routes return 405.
+`/readyz` returns 200 with `"status": "ok"` when authentication is configured
+and the active readiness check succeeds. It returns 503 with
+`"status": "not_ready"` otherwise. Use `readiness_check` to interpret the result.
+
+| `readiness_check` | Result field | What the gateway checks |
+|---|---|---|
+| `upstream_tcp` | `upstream_reachable` | In pilot mode it connects to the upstream host and port within `min(UPSTREAM_TIMEOUT_SECONDS, 1)` seconds, without making an HTTP request |
+| `route_table` | `route_table_ready` | In edge mode it checks whether the loaded route table is nonempty. Individual services report their own reachability |
+
+Edge mode also reports `upstream_reachable` as a v1 compatibility alias for
+`route_table_ready`. Use the result field for the active check in new clients.
+The response omits upstream addresses. Other methods on these routes return 405.
 
 The gateway does not own domain objects or make object-level authorization
 decisions. The downstream platform remains responsible for tenant, role and
