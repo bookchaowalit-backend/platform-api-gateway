@@ -39,9 +39,10 @@ JWKS URL and a parity test (section 2).
 
 ## 2. Onboarding a service (checklist)
 
-1. Route: add `<system>: https://<origin>` to `routes.json` (the id = the registry id = the
-   assertion system), set a `limits` entry only if bodies exceed 1 MiB, add a `planned`
-   entry to `assertion-status.json`, run `scripts/check.sh`, deploy (section 6).
+1. Route: add the system's `planned` entry to `assertion-status.json` using its registry id.
+   Run `python3 scripts/generate_routes.py --registry <online-systems.yaml>` and review the route
+   table diff. Set a `limits` entry only if bodies exceed 1 MiB, then run `scripts/check.sh`
+   and follow the deployment procedure in section 6.
 2. Assertion in report mode: the service gets the SPEC-002 check (cellkit `gateway.py` byte-identical,
    or the module of its stack) and `GATEWAY_ASSERTION_MODE=report` + its own `GATEWAY_ASSERTION_KEY`
    (`scripts/assertion_key.py <system>`, piped, never printed). Verify one `result=valid` through the

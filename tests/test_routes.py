@@ -6,7 +6,10 @@ import importlib.util
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
+from unittest import mock
 
 from book_api_gateway.routes import RouteError, load_routes, match
 
@@ -17,6 +20,42 @@ spec.loader.exec_module(generate_routes)
 
 
 class Generate(unittest.TestCase):  # AC7
+    def test_regeneration_uses_the_assertion_inventory_and_retains_limits(self):
+        eligible = {"status": "online", "kind": "service"}
+        systems = [
+            {**eligible, "id": "habits", "url": "https://habits.example"},
+            {**eligible, "id": "new-service", "url": "https://new.example"},
+            {**eligible, "id": "old-service", "url": "https://old.example"},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "assertion-status.json").write_text(json.dumps({"routes": {"habits": {}}, "archived": {"old-service": {}}}))
+            output = root / "routes.json"
+            limits = {"habits": {"max_body_bytes": 1024}}
+            output.write_text(json.dumps({"version": 1, "routes": {"habits": "https://previous.example"}, "limits": limits}))
+            with mock.patch.object(generate_routes, "ROOT", root), mock.patch.object(generate_routes, "load_registry", return_value=systems):
+                self.assertEqual(generate_routes.main(["--registry", "unused.yaml"]), 0)
+            self.assertEqual(json.loads(output.read_text()), {
+                "version": 1, "routes": {"habits": "https://habits.example"}, "limits": limits,
+            })
+
+    def test_regeneration_keeps_existing_table_when_an_admitted_route_is_not_eligible(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "assertion-status.json").write_text(json.dumps({"routes": {"habits": {}}}))
+            output = root / "routes.json"
+            original = '{"version":1,"routes":{"habits":"https://existing.example"}}\n'
+            output.write_text(original)
+            with (
+                mock.patch.object(generate_routes, "ROOT", root),
+                mock.patch.object(generate_routes, "load_registry", return_value=[]),
+                redirect_stderr(StringIO()) as errors,
+                self.assertRaises(SystemExit),
+            ):
+                generate_routes.main(["--registry", "unused.yaml"])
+            self.assertIn("habits", errors.getvalue())
+            self.assertEqual(output.read_text(), original)
+
     def test_only_online_https_services(self):
         systems = [
             {"id": "habits", "status": "online", "kind": "cell", "url": "https://habits-api.up.railway.app"},
@@ -24,6 +63,9 @@ class Generate(unittest.TestCase):  # AC7
             {"id": "staged", "status": "staged", "kind": "service", "url": "https://s.example"},
             {"id": "plain", "status": "online", "kind": "cell", "url": "http://plain.example"},
             {"id": "pathy", "status": "online", "kind": "cell", "url": "https://p.example/api"},
+            {"id": "with-user", "status": "online", "kind": "cell", "url": "https://test@host.example"},
+            {"id": "with-fragment", "status": "online", "kind": "cell", "url": "https://host.example/#docs"},
+            {"id": "invalid-port", "status": "online", "kind": "cell", "url": "https://host.example:invalid"},
             {"id": "api-gateway", "status": "online", "kind": "platform", "url": "https://gateway.example"},
             {"id": "identity", "status": "online", "kind": "service", "url": "https://id.example"},
             {"id": "ai-gateway", "status": "online", "kind": "service", "url": "https://ai.example"},
