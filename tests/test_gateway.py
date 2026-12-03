@@ -45,6 +45,26 @@ class RecordingUpstreamHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(encoded)
             return
+        if self.server.mode == "no_content":
+            self.send_response(204)
+            self.end_headers()
+            return
+        if self.server.mode in {"short_content_length", "short_chunked", "complete_chunked", "close_delimited"}:
+            self.protocol_version = "HTTP/1.1"
+            encoded = b'{"ok":true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            if self.server.mode == "short_content_length":
+                self.send_header("Content-Length", str(len(encoded) + 8))
+            elif self.server.mode in {"short_chunked", "complete_chunked"}:
+                self.send_header("Transfer-Encoding", "chunked")
+                encoded = b"%x\r\n%s\r\n" % (len(encoded), encoded)
+                if self.server.mode == "complete_chunked":
+                    encoded += b"0\r\n\r\n"
+            self.end_headers()
+            self.wfile.write(encoded)
+            self.close_connection = True
+            return
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length) if length else b""
         record = {
@@ -277,6 +297,29 @@ class GatewayTests(unittest.TestCase):
 
         self.upstream.mode = "ok"
         self.assertEqual(call(f"{base_url}/api/demo/ok", headers=headers)[0], 200)
+
+    def test_truncated_upstream_response_is_a_bad_gateway(self) -> None:
+        base_url = self.start_gateway()
+        headers = {"Authorization": f"Bearer {self.token}", "X-Request-ID": "read-check"}
+
+        for mode in ("short_content_length", "short_chunked"):
+            with self.subTest(mode=mode):
+                self.upstream.mode = mode
+                status, response_headers, payload = call(f"{base_url}/api/demo/items", headers=headers)
+                self.assertEqual(status, 502)
+                self.assertEqual(response_headers["X-Request-ID"], "read-check")
+                self.assertEqual(payload, {"error": "upstream response incomplete", "request_id": "read-check"})
+
+        # Either a complete chunk stream or a response legitimately delimited by close can pass.
+        for mode in ("complete_chunked", "close_delimited"):
+            with self.subTest(mode=mode):
+                self.upstream.mode = mode
+                status, _, payload = call(f"{base_url}/api/demo/items", headers=headers)
+                self.assertEqual((status, payload), (200, {"ok": True}))
+
+        self.upstream.mode = "no_content"
+        with urlopen(Request(f"{base_url}/api/demo/items", headers=headers), timeout=1.0) as response:
+            self.assertEqual((response.status, response.read()), (204, b""))
 
     def test_upstream_failure_and_redirect_are_sanitized(self) -> None:
         self.upstream.mode = "error"
