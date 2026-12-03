@@ -8,6 +8,7 @@ import threading
 import time
 import unittest
 from contextlib import ExitStack
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -334,6 +335,15 @@ class GatewayTests(unittest.TestCase):
         status, _headers, payload = call(f"{base_url}/api/demo/redirect", headers=headers)
         self.assertEqual(status, 502)
         self.assertEqual(payload["error"], "upstream unavailable")
+
+    def test_upstream_protocol_exception_returns_sanitized_502(self) -> None:
+        base_url = self.start_gateway()
+        headers = {"Authorization": f"Bearer {self.token}"}
+
+        with mock.patch.object(self.gateway.gateway_state.opener, "open", side_effect=HTTPException("fixture")):
+            status, _, payload = call(f"{base_url}/api/demo/items", headers=headers)
+
+        self.assertEqual((status, payload["error"]), (502, "upstream unavailable"))
 
     def test_query_parameters_are_rejected_before_proxying(self) -> None:
         base_url = self.start_gateway()

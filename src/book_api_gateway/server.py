@@ -13,7 +13,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from http.client import IncompleteRead
+from http.client import HTTPException, IncompleteRead
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -439,7 +439,7 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
             if isinstance(exc.reason, (socket.timeout, TimeoutError)):
                 return self._error(504, "upstream timeout", request_id)
             return self._error(502, "upstream unavailable", request_id)
-        except (OSError, ValueError):
+        except (HTTPException, OSError, ValueError):
             return self._error(502, "upstream unavailable", request_id)
 
     def _handle_request(self) -> None:
