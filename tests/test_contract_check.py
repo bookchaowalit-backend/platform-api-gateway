@@ -44,10 +44,20 @@ class ContractCheckTests(unittest.TestCase):
 
     def test_contract_declares_precise_boundary_metadata(self) -> None:
         implementation = self.contract["current_implementation"]
-        self.assertIn("source_paths", implementation)
-        self.assertIn("source_status", implementation)
+        self.assertEqual(implementation["repository"], self.contract["repository"])
+        self.assertEqual(implementation["source_status"], "implemented-in-this-repository")
+        self.assertEqual(implementation["source_paths"][0], "src/book_api_gateway/server.py")
+        for path in implementation["source_paths"]:
+            resolved = (self.root / path).resolve()
+            self.assertTrue(resolved.is_relative_to(self.root.resolve()), path)
+            self.assertTrue(resolved.is_file(), path)
         self.assertTrue(self.contract.get("migration_gates"))
         self.assertIn("surface_doc", self.contract)
+
+    def test_retired_repository_cannot_be_the_gateway_implementation(self) -> None:
+        self.contract["current_implementation"]["repository"] = "solo-empire"
+        self.write_contract()
+        self.assert_error("current_implementation.repository must be one of")
 
     def test_missing_required_key_fails(self) -> None:
         del self.contract["data_owner"]

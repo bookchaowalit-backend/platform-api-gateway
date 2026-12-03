@@ -16,13 +16,18 @@
     "identity"
   ],
   "current_implementation": {
-    "repository": "solo-empire",
-    "source_path": "infra/api/server.ts",
+    "repository": "platform-api-gateway",
+    "source_path": "src/book_api_gateway/server.py",
     "source_paths": [
-      "infra/api/server.ts",
-      "infra/api/rate_limit.ts"
+      "src/book_api_gateway/server.py",
+      "src/book_api_gateway/edge.py",
+      "src/book_api_gateway/routes.py",
+      "src/book_api_gateway/limiter.py",
+      "src/book_api_gateway/jwt_verify.py",
+      "src/book_api_gateway/assertion.py",
+      "routes.json"
     ],
-    "source_status": "current-implementation-in-solo-empire"
+    "source_status": "implemented-in-this-repository"
   },
   "migration": {
     "compatibility_adapter": "none: consumers call gateway.bookchaowalit.com/v1/<system>/ directly",
