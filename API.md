@@ -65,7 +65,7 @@ Ingress hardening:
 | 413 | `request body too large` | Body above `MAX_BODY_BYTES`, or the route's own limit (see below) |
 | 429 | `rate limit exceeded` | Per-subject fixed window exhausted (`Retry-After`) |
 | 429 | `too many failed authentication attempts` | Client IP exceeded `AUTH_FAILURE_LIMIT_PER_MINUTE` wrong tokens (`Retry-After`) |
-| 502 | `upstream unavailable`, `upstream response too large` | Upstream error, redirect or oversize body; upstream bodies are not relayed |
+| 502 | `upstream unavailable`, `upstream response too large`, `upstream response incomplete` | Upstream error, redirect, oversize response, or interrupted response. The gateway returns its own error body. |
 | 503 | `gateway authentication unavailable` | No gateway token configured (fails closed) |
 | 503 | `upstream capacity reached` | Process or target system has no free request slot (`Retry-After: 1`) |
 | 504 | `upstream timeout` | Upstream exceeded `UPSTREAM_TIMEOUT_SECONDS` |

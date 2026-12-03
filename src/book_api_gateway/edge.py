@@ -259,10 +259,7 @@ def _proxy(h: GatewayRequestHandler, edge: EdgeSettings, route: Route, target: s
         response.close()
     if len(payload) > limit:
         return h._error(502, "upstream response too large", request_id)
-    declared = (upstream_headers.get("Content-Length") or "").strip()
-    # HEAD, 204 and 304 carry no body even when Content-Length describes the representation.
-    bodyless = h.command == "HEAD" or status in {204, 304}
-    if not bodyless and CONTENT_LENGTH_RE.fullmatch(declared) and int(declared) != len(payload):
+    if not h._upstream_body_complete(status, upstream_headers.get("Content-Length"), len(payload)):
         return h._error(502, "upstream response incomplete", request_id)
     extra = {name: v for name in FORWARD_RESPONSE if (v := _clean(upstream_headers.get(name))) is not None}
     location = _clean(upstream_headers.get("Location"), 2048)

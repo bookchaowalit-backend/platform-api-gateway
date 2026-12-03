@@ -13,6 +13,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from http.client import IncompleteRead
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -203,6 +204,13 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
         if self.headers.get("Transfer-Encoding") is not None:
             return True
         return self.headers.get("Content-Length", "0").strip() not in {"", "0"}
+
+    def _upstream_body_complete(self, status: int, declared_length: str | None, payload_length: int) -> bool:
+        # HEAD, 204 and 304 have no body, even when a length describes a representation.
+        if self.command == "HEAD" or status in {204, 304}:
+            return True
+        declared = (declared_length or "").strip()
+        return not CONTENT_LENGTH_RE.fullmatch(declared) or int(declared) == payload_length
 
     def _send_json(
         self,
@@ -407,6 +415,8 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                 if len(payload) > self.state.config.max_body_bytes:
                     return self._error(502, "upstream response too large", request_id)
                 status = int(response.getcode())
+                if not self._upstream_body_complete(status, response.headers.get("Content-Length"), len(payload)):
+                    return self._error(502, "upstream response incomplete", request_id)
                 content_type = response.headers.get("Content-Type", "application/octet-stream")
                 if len(content_type) > 200 or any(
                     ord(char) < 0x20 or ord(char) == 0x7F for char in content_type
@@ -420,6 +430,8 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                 )
         except TimeoutError:
             return self._error(504, "upstream timeout", request_id)
+        except IncompleteRead:
+            return self._error(502, "upstream response incomplete", request_id)
         except HTTPError as exc:
             exc.close()
             return self._error(502, "upstream unavailable", request_id)
