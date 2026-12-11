@@ -7,8 +7,11 @@ import sys
 import threading
 import time
 import unittest
+from contextlib import ExitStack
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -18,7 +21,11 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from book_api_gateway.config import ConfigError, GatewayConfig
 from book_api_gateway.limiter import FixedWindowRateLimiter
-from book_api_gateway.server import create_server, upstream_tcp_probe
+from book_api_gateway.server import (
+    GatewayRequestHandler,
+    create_server,
+    upstream_tcp_probe,
+)
 
 
 class RecordingUpstreamHandler(BaseHTTPRequestHandler):
@@ -38,6 +45,26 @@ class RecordingUpstreamHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(encoded)))
             self.end_headers()
             self.wfile.write(encoded)
+            return
+        if self.server.mode == "no_content":
+            self.send_response(204)
+            self.end_headers()
+            return
+        if self.server.mode in {"short_content_length", "short_chunked", "complete_chunked", "close_delimited"}:
+            self.protocol_version = "HTTP/1.1"
+            encoded = b'{"ok":true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            if self.server.mode == "short_content_length":
+                self.send_header("Content-Length", str(len(encoded) + 8))
+            elif self.server.mode in {"short_chunked", "complete_chunked"}:
+                self.send_header("Transfer-Encoding", "chunked")
+                encoded = b"%x\r\n%s\r\n" % (len(encoded), encoded)
+                if self.server.mode == "complete_chunked":
+                    encoded += b"0\r\n\r\n"
+            self.end_headers()
+            self.wfile.write(encoded)
+            self.close_connection = True
             return
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length) if length else b""
@@ -158,7 +185,9 @@ class GatewayTests(unittest.TestCase):
 
         self.assertEqual(status, 200)
         self.assertEqual(payload["status"], "ok")
+        self.assertEqual(payload["readiness_check"], "upstream_tcp")
         self.assertTrue(payload["upstream_reachable"])
+        self.assertNotIn("route_table_ready", payload)
         self.assertEqual(self.upstream.records, [], "readiness must not send upstream HTTP requests")
 
     def test_readyz_is_503_when_upstream_down_but_healthz_stays_200(self) -> None:
@@ -261,13 +290,39 @@ class GatewayTests(unittest.TestCase):
     def test_upstream_timeout_returns_sanitized_504(self) -> None:
         self.upstream.mode = "sleep"
         base_url = self.start_gateway(timeout=0.05)
-        status, _headers, payload = call(
-            f"{base_url}/api/demo/slow", headers={"Authorization": f"Bearer {self.token}"}
-        )
+        headers = {"Authorization": f"Bearer {self.token}"}
 
-        self.assertEqual(status, 504)
-        self.assertEqual(payload["error"], "upstream timeout")
-        self.assertNotIn("Traceback", json.dumps(payload))
+        for _ in range(4):
+            status, _headers, payload = call(f"{base_url}/api/demo/slow", headers=headers)
+            self.assertEqual(status, 504)
+            self.assertEqual(payload["error"], "upstream timeout")
+            self.assertNotIn("Traceback", json.dumps(payload))
+
+        self.upstream.mode = "ok"
+        self.assertEqual(call(f"{base_url}/api/demo/ok", headers=headers)[0], 200)
+
+    def test_truncated_upstream_response_is_a_bad_gateway(self) -> None:
+        base_url = self.start_gateway()
+        headers = {"Authorization": f"Bearer {self.token}", "X-Request-ID": "read-check"}
+
+        for mode in ("short_content_length", "short_chunked"):
+            with self.subTest(mode=mode):
+                self.upstream.mode = mode
+                status, response_headers, payload = call(f"{base_url}/api/demo/items", headers=headers)
+                self.assertEqual(status, 502)
+                self.assertEqual(response_headers["X-Request-ID"], "read-check")
+                self.assertEqual(payload, {"error": "upstream response incomplete", "request_id": "read-check"})
+
+        # Either a complete chunk stream or a response legitimately delimited by close can pass.
+        for mode in ("complete_chunked", "close_delimited"):
+            with self.subTest(mode=mode):
+                self.upstream.mode = mode
+                status, _, payload = call(f"{base_url}/api/demo/items", headers=headers)
+                self.assertEqual((status, payload), (200, {"ok": True}))
+
+        self.upstream.mode = "no_content"
+        with urlopen(Request(f"{base_url}/api/demo/items", headers=headers), timeout=1.0) as response:
+            self.assertEqual((response.status, response.read()), (204, b""))
 
     def test_upstream_failure_and_redirect_are_sanitized(self) -> None:
         self.upstream.mode = "error"
@@ -282,6 +337,15 @@ class GatewayTests(unittest.TestCase):
         status, _headers, payload = call(f"{base_url}/api/demo/redirect", headers=headers)
         self.assertEqual(status, 502)
         self.assertEqual(payload["error"], "upstream unavailable")
+
+    def test_upstream_protocol_exception_returns_sanitized_502(self) -> None:
+        base_url = self.start_gateway()
+        headers = {"Authorization": f"Bearer {self.token}"}
+
+        with mock.patch.object(self.gateway.gateway_state.opener, "open", side_effect=HTTPException("fixture")):
+            status, _, payload = call(f"{base_url}/api/demo/items", headers=headers)
+
+        self.assertEqual((status, payload["error"]), (502, "upstream unavailable"))
 
     def test_query_parameters_are_rejected_before_proxying(self) -> None:
         base_url = self.start_gateway()
@@ -423,6 +487,96 @@ class GatewayTests(unittest.TestCase):
         for value in (float("nan"), float("inf")):
             with self.assertRaises(ConfigError):
                 GatewayConfig(api_token=self.token, upstream_timeout_seconds=value)
+
+    def test_body_admission_responds_before_reading_when_pilot_capacity_is_full(self) -> None:
+        base_url = self.start_gateway()
+        state = self.gateway.gateway_state
+        headers = {"Authorization": f"Bearer {self.token}"}
+        with ExitStack() as slots:
+            for _ in range(state.config.max_in_flight_per_system):
+                self.assertIsNone(slots.enter_context(state.upstream_capacity.slot(None)))
+            status, response_headers, payload = call(f"{base_url}/api/demo", method="POST", headers=headers, body=b"{}")
+            self.assertEqual((status, payload["error"]), (503, "upstream capacity reached"))
+            self.assertEqual(response_headers.get("Connection"), "close")
+            self.assertEqual(response_headers.get("Retry-After"), "1")
+            self.assertEqual(self.upstream.records, [])
+            self.assertEqual(call(f"{base_url}/healthz")[0], 200)
+        self.assertEqual(call(f"{base_url}/api/demo", method="POST", headers=headers, body=b"{}")[0], 200)
+        self.assertEqual(self.upstream.records[-1]["body"], b"{}")
+
+    def test_request_body_timeout_releases_admission_and_never_forwards(self) -> None:
+        base_url = self.start_gateway()
+        state = self.gateway.gateway_state
+        headers = {"Authorization": f"Bearer {self.token}"}
+        completed = threading.Event()
+        state.telemetry_sink = lambda _event: completed.set()
+        with ExitStack() as slots:
+            for _ in range(state.config.max_in_flight_per_system - 1):
+                self.assertIsNone(slots.enter_context(state.upstream_capacity.slot(None)))
+            with mock.patch.object(GatewayRequestHandler, "_receive_body", side_effect=TimeoutError):
+                status, response_headers, payload = call(f"{base_url}/api/demo", method="POST", headers=headers, body=b"{}")
+            self.assertEqual((status, payload["error"]), (408, "request body timeout"))
+            self.assertEqual(response_headers.get("Connection"), "close")
+            self.assertEqual(self.upstream.records, [])
+            self.assertTrue(completed.wait(timeout=1))
+            self.assertEqual(call(f"{base_url}/api/demo", method="POST", headers=headers, body=b"{}")[0], 200)
+            self.assertEqual(self.upstream.records[-1]["body"], b"{}")
+
+    def test_request_body_deadline_covers_all_reads_and_restores_socket_timeout(self) -> None:
+        handler = GatewayRequestHandler.__new__(GatewayRequestHandler)
+        config = GatewayConfig(request_body_timeout_seconds=1)
+        handler.server = SimpleNamespace(gateway_state=SimpleNamespace(config=config))
+        handler.connection = mock.Mock()
+        handler.connection.gettimeout.return_value = 7.0
+        handler.rfile = mock.Mock()
+        handler.rfile.read1.side_effect = [b"a", b"b"]
+
+        with mock.patch("book_api_gateway.server.time") as clock:
+            clock.monotonic.side_effect = [10.0, 10.0, 10.75, 11.0]
+            with self.assertRaises(TimeoutError):
+                handler._receive_body(3)
+        self.assertEqual(handler.rfile.read1.call_args_list, [mock.call(3), mock.call(2)])
+        self.assertEqual(handler.connection.settimeout.call_args_list, [mock.call(1.0), mock.call(0.25), mock.call(7.0)])
+
+    def test_request_body_deadline_applies_to_socket_reads(self) -> None:
+        handler = GatewayRequestHandler.__new__(GatewayRequestHandler)
+        config = GatewayConfig(request_body_timeout_seconds=0.02)
+        handler.server = SimpleNamespace(gateway_state=SimpleNamespace(config=config))
+        reader, writer = socket.socketpair()
+        with reader, writer, reader.makefile("rb") as stream:
+            reader.settimeout(1)
+            handler.connection = reader
+            handler.rfile = stream
+            with self.assertRaises(TimeoutError):
+                handler._receive_body(1)
+            self.assertEqual(reader.gettimeout(), 1)
+
+    def test_request_body_timeout_configuration_must_be_positive_and_finite(self) -> None:
+        with mock.patch.dict(os.environ, {"GATEWAY_REQUEST_BODY_TIMEOUT_SECONDS": "2.5"}, clear=True):
+            self.assertEqual(GatewayConfig.from_env().request_body_timeout_seconds, 2.5)
+        for raw in ("0", "-1", "inf", "nan", "unknown"):
+            with (
+                self.subTest(raw=raw),
+                mock.patch.dict(os.environ, {"GATEWAY_REQUEST_BODY_TIMEOUT_SECONDS": raw}, clear=True),
+                self.assertRaises(ConfigError),
+            ):
+                GatewayConfig.from_env()
+
+    def test_upstream_capacity_configuration(self) -> None:
+        with mock.patch.dict(os.environ, {"GATEWAY_MAX_IN_FLIGHT": "2"}, clear=True):
+            config = GatewayConfig.from_env()
+            self.assertEqual((config.max_in_flight, config.max_in_flight_per_system), (2, 2))
+        for overrides in (
+            {"GATEWAY_MAX_IN_FLIGHT": "0"},
+            {"GATEWAY_MAX_IN_FLIGHT_PER_SYSTEM": "0"},
+            {"GATEWAY_MAX_IN_FLIGHT": "2", "GATEWAY_MAX_IN_FLIGHT_PER_SYSTEM": "3"},
+        ):
+            with (
+                self.subTest(overrides=overrides),
+                mock.patch.dict(os.environ, overrides, clear=True),
+                self.assertRaises(ConfigError),
+            ):
+                GatewayConfig.from_env()
 
 
 class RecordingUpstreamIsolationTests(unittest.TestCase):

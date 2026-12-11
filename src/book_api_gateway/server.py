@@ -12,7 +12,8 @@ import sys
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from http.client import HTTPException, IncompleteRead
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -22,7 +23,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from .config import GatewayConfig
 from .edge import METHODS as EDGE_METHODS
 from .edge import EdgeSettings, handle_v1
-from .limiter import FixedWindowRateLimiter
+from .limiter import FixedWindowRateLimiter, UpstreamCapacity
 
 REQUEST_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 CONTENT_LENGTH_RE = re.compile(r"[0-9]{1,19}")
@@ -111,8 +112,10 @@ class GatewayState:
     auth_failure_limiter: FixedWindowRateLimiter | None = None
     # SPEC-001 /v1/<system>/… routes; None runs the pilot only.
     edge: EdgeSettings | None = None
+    upstream_capacity: UpstreamCapacity = field(init=False)
 
     def __post_init__(self) -> None:
+        self.upstream_capacity = UpstreamCapacity(self.config.max_in_flight, self.config.max_in_flight_per_system)
         if self.auth_failure_limiter is None:
             self.auth_failure_limiter = FixedWindowRateLimiter(self.config.auth_failure_limit_per_minute)
         if self.opener is None:
@@ -202,6 +205,13 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
             return True
         return self.headers.get("Content-Length", "0").strip() not in {"", "0"}
 
+    def _upstream_body_complete(self, status: int, declared_length: str | None, payload_length: int) -> bool:
+        # HEAD, 204 and 304 have no body, even when a length describes a representation.
+        if self.command == "HEAD" or status in {204, 304}:
+            return True
+        declared = (declared_length or "").strip()
+        return not CONTENT_LENGTH_RE.fullmatch(declared) or int(declared) == payload_length
+
     def _send_json(
         self,
         status: int,
@@ -274,16 +284,23 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                     "auth_configured": auth_configured,
                 }
                 return self._send_json(200, payload, request_id)
-            # Readiness: only route traffic here when /api/* can succeed.
-            # The edge has many upstreams and each answers for itself; readiness is the route table.
-            upstream_reachable = bool(self.state.edge.routes) if self.state.edge else self.state.upstream_probe()
-            ready = auth_configured and upstream_reachable
+            edge = self.state.edge
+            if edge is None:
+                readiness_check = "upstream_tcp"
+                dependency_ready = self.state.upstream_probe()
+            else:
+                readiness_check = "route_table"
+                dependency_ready = bool(edge.routes)
+            ready = auth_configured and dependency_ready
             payload = {
                 "contract": "book-api-gateway.v1",
                 "status": "ok" if ready else "not_ready",
                 "auth_configured": auth_configured,
-                "upstream_reachable": upstream_reachable,
+                "readiness_check": readiness_check,
+                "upstream_reachable": dependency_ready,  # v1 compatibility alias in edge mode
             }
+            if edge is not None:
+                payload["route_table_ready"] = dependency_ready
             return self._send_json(200 if ready else 503, payload, request_id)
 
         if not path.startswith("/api/") or path == "/api/":
@@ -323,22 +340,66 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                 extra_headers={"Retry-After": str(retry_after)},
             )
 
+        return self._forward(
+            request_id,
+            lambda body: self._proxy(path, body, request_id, subject_hash),
+            body_limit=self.state.config.max_body_bytes,
+        )
+
+    def _request_body_length(self, request_id: str, body_limit: int) -> int | None:
         if self.headers.get("Transfer-Encoding") is not None:
-            return self._error(411, "chunked request bodies are not supported", request_id)
+            self._error(411, "chunked request bodies are not supported", request_id)
+            return None
         raw_lengths = {value.strip() for value in self.headers.get_all("Content-Length", [])}
-        if len(raw_lengths) > 1:
-            return self._error(400, "invalid content length", request_id)
-        raw_length = raw_lengths.pop() if raw_lengths else "0"
-        if not CONTENT_LENGTH_RE.fullmatch(raw_length):
-            return self._error(400, "invalid content length", request_id)
+        raw_length = next(iter(raw_lengths), "0")
+        if len(raw_lengths) > 1 or not CONTENT_LENGTH_RE.fullmatch(raw_length):
+            self._error(400, "invalid content length", request_id)
+            return None
         length = int(raw_length)
-        if length > self.state.config.max_body_bytes:
-            return self._error(413, "request body too large", request_id)
-        body = self.rfile.read(length) if length else b""
-        self._body_consumed = True
-        if len(body) != length:
-            return self._error(400, "incomplete request body", request_id)
-        return self._proxy(path, body, request_id, subject_hash)
+        if length > body_limit:
+            self._error(413, "request body too large", request_id)
+            return None
+        return length
+
+    def _receive_body(self, length: int) -> bytes:
+        if not length:
+            return b""
+        deadline = time.monotonic() + self.state.config.request_body_timeout_seconds
+        socket_timeout = self.connection.gettimeout()
+        body = bytearray()
+        try:
+            while len(body) < length:
+                remaining_time = deadline - time.monotonic()
+                if remaining_time <= 0:
+                    raise TimeoutError
+                self.connection.settimeout(remaining_time)
+                # read1 does at most one underlying read, so each wait uses the same deadline.
+                chunk = self.rfile.read1(min(length - len(body), 64 * 1024))
+                if not chunk:
+                    break
+                body.extend(chunk)
+        finally:
+            self.connection.settimeout(socket_timeout)
+        return bytes(body)
+
+    def _forward(self, request_id: str, send: Callable[[bytes], int], *, body_limit: int | None = None) -> int:
+        length = self._request_body_length(request_id, body_limit) if body_limit is not None else 0
+        if length is None:
+            return self._last_status
+        with self.state.upstream_capacity.slot(self._system) as overload_scope:
+            if overload_scope is not None:
+                self._overload_scope = overload_scope
+                return self._error(503, "upstream capacity reached", request_id, extra_headers={"Retry-After": "1"})
+            if body_limit is None:
+                return send(b"")  # public OpenAPI forwards no request body
+            try:
+                body = self._receive_body(length)
+            except TimeoutError:
+                return self._error(408, "request body timeout", request_id)
+            if len(body) != length:
+                return self._error(400, "incomplete request body", request_id)
+            self._body_consumed = True
+            return send(body)
 
     def _proxy(self, path: str, body: bytes, request_id: str, subject_hash: str) -> int:
         upstream_url = f"{self.state.config.upstream_base_url}{path}"
@@ -361,6 +422,8 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                 if len(payload) > self.state.config.max_body_bytes:
                     return self._error(502, "upstream response too large", request_id)
                 status = int(response.getcode())
+                if not self._upstream_body_complete(status, response.headers.get("Content-Length"), len(payload)):
+                    return self._error(502, "upstream response incomplete", request_id)
                 content_type = response.headers.get("Content-Type", "application/octet-stream")
                 if len(content_type) > 200 or any(
                     ord(char) < 0x20 or ord(char) == 0x7F for char in content_type
@@ -374,6 +437,8 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                 )
         except TimeoutError:
             return self._error(504, "upstream timeout", request_id)
+        except IncompleteRead:
+            return self._error(502, "upstream response incomplete", request_id)
         except HTTPError as exc:
             exc.close()
             return self._error(502, "upstream unavailable", request_id)
@@ -381,7 +446,7 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
             if isinstance(exc.reason, (socket.timeout, TimeoutError)):
                 return self._error(504, "upstream timeout", request_id)
             return self._error(502, "upstream unavailable", request_id)
-        except (OSError, ValueError):
+        except (HTTPException, OSError, ValueError):
             return self._error(502, "upstream unavailable", request_id)
 
     def _handle_request(self) -> None:
@@ -390,6 +455,7 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
         self._last_status = 500
         self._subject_hash: str | None = None
         self._system: str | None = None
+        self._overload_scope: str | None = None
         self._body_consumed = False
         try:
             self._dispatch(request_id)
@@ -410,6 +476,8 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                 event["subject_hash"] = self._subject_hash
             if self._system is not None:
                 event["system"] = self._system
+            if self._overload_scope is not None:
+                event["overload_scope"] = self._overload_scope
             try:
                 self.state.telemetry_sink(event)
             except Exception:  # noqa: BLE001, S110 - telemetry must never break a request

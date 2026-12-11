@@ -5,10 +5,10 @@
 ## Scope
 
 This repository owns the `api-gateway` capability: routing, request identity, rate limiting, ingress policy.
-The current source implementation is recorded as `infra/api/server.ts` in the
-parent registry. This checkout contains a dependency-free local HTTP pilot; it
-does not contain production provider integration, a database writer, or a
-customer payload.
+Railway starts [the HTTP server](src/book_api_gateway/server.py) from this repository.
+[The edge handler](src/book_api_gateway/edge.py) serves the production `/v1/*` surface
+using the committed [route table](routes.json). The same server also supports the local
+`/api/*` pilot.
 
 ## Edge gateway (SPEC-001)
 
@@ -18,9 +18,10 @@ rejects requests that did not come through Cloudflare (`X-Gateway-Edge`), verifi
 tokens from the trusted issuers (platform-identity, empire-platform, Solo Web) against their JWKS,
 limits failed tokens per client IP and requests per subject, adds `X-Request-ID`, HSTS and
 `nosniff`, and passes the caller's token through so each service keeps its own audience and
-scope checks. Routes come from `routes.json`, generated from the hub registry with
-`scripts/generate_routes.py --registry <online-systems.yaml>` and committed; the gateway never
-reads the hub. Requirements and acceptance criteria:
+scope checks. `assertion-status.json` records which routes the gateway has admitted.
+`scripts/generate_routes.py --registry <online-systems.yaml>` resolves those routes' origins from
+the hub registry and writes `routes.json` for review and commit. The gateway reads the committed
+table at runtime. Requirements and acceptance criteria:
 [docs/specs/001-edge-gateway.md](docs/specs/001-edge-gateway.md); surface: [API.md](API.md).
 Consumers move one at a time; the direct service URLs keep working until a cutover is recorded.
 Services prove a request came through the gateway with SPEC-002
@@ -38,10 +39,9 @@ outage runbook — is [docs/specs/003-production-standard.md](docs/specs/003-pro
 - Status: `pilot` (contract stage, as for the other live Book Platform services; the edge `/v1/` has been live since 2026-11-03 at `https://gateway.bookchaowalit.com`, and the pilot `/api/*` is unset in production)
 - Data owner: the platform boundary identified in `contract.json`
 
-The platform communicates through versioned API or event contracts. Consumers
-must not import another platform's database, migration, or private runtime
-module. `solo-empire` remains the control plane and compatibility adapter until
-parity and rollback evidence permit a cutover.
+The platform communicates through versioned API or event contracts. Gateways forward
+requests to the owning service, which remains responsible for resource authorization
+and data access.
 
 ## Local verification
 
@@ -73,9 +73,10 @@ source snapshot `fixtures/gates/webhook-provider-sources.json` and enforced by
 matches the sha256 pinned in `schema/book-platform.contract.v1.schema.json.sha256`
 (the canonical copy lives in `bookchaowalit-backend-core/contracts/`; change it
 there first, then copy the schema and its pin here). Pass
-`--canonical ../platform-backend-core` to also compare with a local
-checkout. `python3 scripts/check_registry_alignment.py --solo-empire ../solo-empire`
-compares this contract with the parent platform registry (local only; read-only).
+`--canonical ../platform-backend-core` to also compare with a local checkout.
+The contract lists the main runtime sources and the route table. The contract suite validates
+that these paths resolve to files in this repository. The Docker image includes the full
+`book_api_gateway` package.
 
 The pilot exposes `GET /healthz` and authenticated `GET`/`POST /api/*` routes.
 Set `BOOK_API_GATEWAY_TOKEN`, `UPSTREAM_BASE_URL`, and (when the upstream is

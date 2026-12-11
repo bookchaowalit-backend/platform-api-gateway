@@ -63,12 +63,14 @@ local pilot token, has one upstream, and has no shadow-parity evidence against
   canonical digest; `scripts/check_schema_pin.py` fails on drift (and, with
   `--canonical`, compares with a local backend-core checkout). It runs in
   `scripts/check.sh` and as its own CI step.
-- `scripts/check_registry_alignment.py --solo-empire PATH` compares the
-  contract with `repository-catalog/registries/platforms.yaml` (local,
-  read-only; not in CI). Interface sources that exist in this repository are
-  skipped instead of reported as missing solo-empire paths.
-- `tests/test_drift_checks.py` covers both checks offline. Verified against
-  `solo-empire` `5b43c85` (no drift, no warnings) and
+- Historical evidence: `scripts/check_registry_alignment.py --solo-empire PATH`
+  checked the legacy Gateway contract against the archived platform registry.
+  The original check passed against `solo-empire` `5b43c85`. Gateway revision
+  `dac4b46` is the last default revision before this ownership update and still
+  includes the legacy contract. The current contract suite checks the files
+  declared in this repository.
+- `tests/test_drift_checks.py` covers the schema pin and the historical registry
+  comparison offline. The schema was also checked with
   `bookchaowalit-backend-core/scripts/check_platform_sync.py --require-pin`.
 - Route access matrix: `ROUTE_ACCESS` in `server.py` (`/healthz`,
   `/readyz` public GET; `/api/*` service token, GET/POST) is what

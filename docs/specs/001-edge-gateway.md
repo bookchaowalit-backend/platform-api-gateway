@@ -31,9 +31,9 @@ until a consumer cutover is recorded (rollback = point the consumer back).
 ## Requirements
 
 - **R1 Route table.** `routes.json` maps each system id to its HTTPS base URL. It is
-  generated from the hub registry by `scripts/generate_routes.py --registry <path>` and
-  committed, so the gateway never reads the hub at runtime. Only `https` URLs whose host is
-  in the generated allow list are accepted; anything else stops the gateway at startup.
+  generated from the active routes in `assertion-status.json` and their origins in the hub registry
+  by `scripts/generate_routes.py --registry <path>`. An admitted system with no eligible online origin
+  stops generation before the table is written. The gateway reads the committed table at runtime.
 - **R2 Edge lock.** With `GATEWAY_EDGE_SECRET` set, every `/v1/` request must carry
   `X-Gateway-Edge: <secret>` (added by a Cloudflare request-header Transform Rule) or gets 403
   `direct access not allowed`. Only then is `CF-Connecting-IP` used as the client address;
@@ -81,8 +81,8 @@ until a consumer cutover is recorded (rollback = point the consumer back).
 - AC5 The 11th failed token from one IP within a minute gets 429, and so does a 121st accepted
   request from one subject.
 - AC6 Every response has the R6 headers.
-- AC7 Generated routes contain only `https` registry URLs of online systems and never the
-  gateway itself.
+- AC7 Generated routes contain only admitted online systems with bare HTTPS registry origins.
+  A missing origin for an admitted system leaves the previous route table intact.
 
 ## Out of scope
 

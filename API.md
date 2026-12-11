@@ -7,17 +7,24 @@ machine-readable interface list is `interfaces` in [`contract.json`](contract.js
 | ID | Method | Path | Authentication | Downstream behavior |
 |---|---|---|---|---|
 | `api-gateway.http.healthz` | `GET` | `/healthz` | Public | No upstream call; reports process health |
-| `api-gateway.http.readyz` | `GET` | `/readyz` | Public | TCP connect to the upstream (no HTTP request); 503 when not ready |
+| `api-gateway.http.readyz` | `GET` | `/readyz` | Public | Pilot TCP or edge route-table check, 503 on failure |
 | `api-gateway.http.proxy` | `GET`, `POST` | `/api/*` | `Authorization: Bearer <configured token>` | Proxies to the configured, allow-listed upstream |
 | `api-gateway.http.edge` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` | `/v1/<system>/*` | `X-Gateway-Edge` (added by Cloudflare) and `Authorization: Bearer <RS256 token>` from a trusted issuer | Proxies to the system's registry URL from `routes.json`; the token is forwarded for the service's own audience and scope checks |
 
 `/healthz` is liveness only and always returns 200 with
 `{"contract": "book-api-gateway.v1", "status": "ok", "auth_configured": <bool>}`.
-`/readyz` adds `"upstream_reachable": <bool>` and returns 200 with
-`"status": "ok"` only when a gateway token is configured and a TCP connection
-to the upstream host and port succeeds within `min(UPSTREAM_TIMEOUT_SECONDS, 1)`
-seconds; otherwise 503 with `"status": "not_ready"`. The upstream address is
-never included. Other methods on these routes return 405.
+`/readyz` returns 200 with `"status": "ok"` when authentication is configured
+and the active readiness check succeeds. It returns 503 with
+`"status": "not_ready"` otherwise. Use `readiness_check` to interpret the result.
+
+| `readiness_check` | Result field | What the gateway checks |
+|---|---|---|
+| `upstream_tcp` | `upstream_reachable` | In pilot mode it connects to the upstream host and port within `min(UPSTREAM_TIMEOUT_SECONDS, 1)` seconds, without making an HTTP request |
+| `route_table` | `route_table_ready` | In edge mode it checks whether the loaded route table is nonempty. Individual services report their own reachability |
+
+Edge mode also reports `upstream_reachable` as a v1 compatibility alias for
+`route_table_ready`. Use the result field for the active check in new clients.
+The response omits upstream addresses. Other methods on these routes return 405.
 
 The gateway does not own domain objects or make object-level authorization
 decisions. The downstream platform remains responsible for tenant, role and
@@ -48,8 +55,8 @@ Ingress hardening:
 - `Transfer-Encoding` request bodies are rejected with 411; `Content-Length`
   must be a plain decimal, and conflicting duplicate values are rejected with
   400.
-- When a response is sent before a declared request body was read (for example
-  401, 413 or 429), the gateway replies with `Connection: close` so the unread
+- When a declared request body was not read completely (for example on
+  401, 408, 413, 429 or 503), the gateway replies with `Connection: close` so the unread
   bytes are never parsed as another request.
 - The `Server` header is `book-api-gateway` and does not disclose the runtime
   version.
@@ -60,15 +67,32 @@ Ingress hardening:
 | 401 | `authentication required` | Missing or wrong bearer token (`WWW-Authenticate: Bearer`) |
 | 404 | `route not found` | Outside `/healthz`, `/readyz`, `/api/*` |
 | 405 | `method not allowed` | Method outside the route's `Allow` list |
+| 408 | `request body timeout` | Reading the authenticated request body exceeded `GATEWAY_REQUEST_BODY_TIMEOUT_SECONDS` |
 | 411 | `chunked request bodies are not supported` | `Transfer-Encoding` present |
 | 413 | `request body too large` | Body above `MAX_BODY_BYTES`, or the route's own limit (see below) |
 | 429 | `rate limit exceeded` | Per-subject fixed window exhausted (`Retry-After`) |
 | 429 | `too many failed authentication attempts` | Client IP exceeded `AUTH_FAILURE_LIMIT_PER_MINUTE` wrong tokens (`Retry-After`) |
-| 502 | `upstream unavailable`, `upstream response too large` | Upstream error, redirect or oversize body; upstream bodies are not relayed |
+| 502 | `upstream unavailable`, `upstream response too large`, `upstream response incomplete` | Upstream error, redirect, oversize response, or interrupted response. The gateway returns its own error body. |
 | 503 | `gateway authentication unavailable` | No gateway token configured (fails closed) |
+| 503 | `upstream capacity reached` | Process or target system has no free request slot (`Retry-After: 1`) |
 | 504 | `upstream timeout` | Upstream exceeded `UPSTREAM_TIMEOUT_SECONDS` |
 
 Every error body is `{"error": "<message>", "request_id": "<id>"}`.
+
+`GATEWAY_MAX_IN_FLIGHT` defaults to 16 admitted requests per process.
+`GATEWAY_MAX_IN_FLIGHT_PER_SYSTEM` defaults to 4, capped by the process limit
+when no explicit per-system value is supplied. These limits cover pilot
+traffic as one system, plus authenticated and public OpenAPI requests on the
+edge. The gateway validates authentication, rate limits and body framing and
+size before admission. An admitted authenticated request holds one slot from
+before its body is read until its response is written. Public OpenAPI uses the
+same slots and forwards no request body. Health routes do not consume slots.
+
+`GATEWAY_REQUEST_BODY_TIMEOUT_SECONDS` defaults to 30 seconds and applies to
+the full body read, even if bytes continue to arrive. On timeout the gateway
+returns 408, closes the connection and releases the slot without calling the
+upstream. This deadline starts after authentication and admission. Header parsing,
+idle keep-alive connections and the upstream exchange have separate lifecycles.
 
 ## Telemetry
 
@@ -77,6 +101,7 @@ Every error body is `{"error": "<message>", "request_id": "<id>"}`.
 `other`), request ID, status, latency and (for authenticated calls) a short
 subject hash. It never contains authorization headers, request bodies, query
 values or upstream response bodies.
+Capacity refusals include `overload_scope` with `global` or `system`.
 
 ## Edge routes (`/v1/`, SPEC-001)
 
@@ -97,6 +122,8 @@ and acceptance criteria are in [docs/specs/001-edge-gateway.md](docs/specs/001-e
 | Token | RS256 (`kid`, or each published key when the token has none), trusted `iss` (`GATEWAY_TRUSTED_ISSUERS`: issuer → JWKS URL), valid signature, `exp`/`nbf`/`iat` within 60 s skew, `sub` and `aud` present | 401 (`WWW-Authenticate: Bearer`); 503 when no key of the issuer can be loaded |
 | Subject limit | per `iss`+`sub`, default 120/min | 429 with `Retry-After` |
 | Body | ≤ 1 MiB, no chunked encoding | 411 / 413 / 400 |
+| Request admission | Per-process and per-system limits cover body reads and upstream forwarding | 503 with `Retry-After` |
+| Incoming body read | Total request body deadline begins after admission | 408 and connection close |
 
 The one tokenless path is `GET`/`HEAD /v1/<system>/openapi.json` (the cells' public OpenAPI
 document, read by the MCP hub's `describe_cell`): edge lock and path rules still apply, it is

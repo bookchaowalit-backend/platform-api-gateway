@@ -8,6 +8,9 @@ from dataclasses import dataclass, field
 from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 DEFAULT_ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+DEFAULT_MAX_IN_FLIGHT = 16
+DEFAULT_MAX_IN_FLIGHT_PER_SYSTEM = 4
+DEFAULT_REQUEST_BODY_TIMEOUT_SECONDS = 30.0
 
 
 class ConfigError(ValueError):
@@ -90,24 +93,31 @@ class GatewayConfig:
     auth_failure_limit_per_minute: int = 10
     max_body_bytes: int = 1_048_576
     allowed_hosts: frozenset[str] = field(default_factory=lambda: DEFAULT_ALLOWED_HOSTS)
+    max_in_flight: int = DEFAULT_MAX_IN_FLIGHT
+    max_in_flight_per_system: int = DEFAULT_MAX_IN_FLIGHT_PER_SYSTEM
+    request_body_timeout_seconds: float = DEFAULT_REQUEST_BODY_TIMEOUT_SECONDS
 
     def __post_init__(self) -> None:
         if not isinstance(self.api_token, str):
             raise ConfigError("BOOK_API_GATEWAY_TOKEN must be a string")
         if len(self.api_token) > 4096:
             raise ConfigError("BOOK_API_GATEWAY_TOKEN is too long")
-        if (
-            not isinstance(self.upstream_timeout_seconds, (int, float))
-            or not math.isfinite(self.upstream_timeout_seconds)
-            or self.upstream_timeout_seconds <= 0
+        for name, seconds in (
+            ("UPSTREAM_TIMEOUT_SECONDS", self.upstream_timeout_seconds),
+            ("GATEWAY_REQUEST_BODY_TIMEOUT_SECONDS", self.request_body_timeout_seconds),
         ):
-            raise ConfigError("UPSTREAM_TIMEOUT_SECONDS must be a finite number greater than zero")
+            if not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds <= 0:
+                raise ConfigError(f"{name} must be a finite number greater than zero")
         if not isinstance(self.rate_limit_per_minute, int) or self.rate_limit_per_minute <= 0:
             raise ConfigError("RATE_LIMIT_PER_MINUTE must be greater than zero")
         if not isinstance(self.auth_failure_limit_per_minute, int) or self.auth_failure_limit_per_minute <= 0:
             raise ConfigError("AUTH_FAILURE_LIMIT_PER_MINUTE must be greater than zero")
         if not isinstance(self.max_body_bytes, int) or self.max_body_bytes <= 0:
             raise ConfigError("MAX_BODY_BYTES must be greater than zero")
+        if type(self.max_in_flight) is not int or self.max_in_flight <= 0:
+            raise ConfigError("GATEWAY_MAX_IN_FLIGHT must be a positive integer")
+        if type(self.max_in_flight_per_system) is not int or not 1 <= self.max_in_flight_per_system <= self.max_in_flight:
+            raise ConfigError("GATEWAY_MAX_IN_FLIGHT_PER_SYSTEM must be between 1 and GATEWAY_MAX_IN_FLIGHT")
         hosts = _normalise_hosts(self.allowed_hosts)
         object.__setattr__(self, "allowed_hosts", hosts)
         object.__setattr__(
@@ -124,6 +134,7 @@ class GatewayConfig:
         allowed_hosts = (
             _normalise_hosts(raw_hosts.split(",")) if raw_hosts.strip() else DEFAULT_ALLOWED_HOSTS
         )
+        max_in_flight = _env_int("GATEWAY_MAX_IN_FLIGHT", DEFAULT_MAX_IN_FLIGHT)
         return cls(
             api_token=os.getenv("BOOK_API_GATEWAY_TOKEN", ""),
             upstream_base_url=os.getenv("UPSTREAM_BASE_URL", "http://127.0.0.1:9000"),
@@ -132,4 +143,11 @@ class GatewayConfig:
             auth_failure_limit_per_minute=_env_int("AUTH_FAILURE_LIMIT_PER_MINUTE", 10),
             max_body_bytes=_env_int("MAX_BODY_BYTES", 1_048_576),
             allowed_hosts=allowed_hosts,
+            max_in_flight=max_in_flight,
+            max_in_flight_per_system=_env_int(
+                "GATEWAY_MAX_IN_FLIGHT_PER_SYSTEM", min(max_in_flight, DEFAULT_MAX_IN_FLIGHT_PER_SYSTEM)
+            ),
+            request_body_timeout_seconds=_env_float(
+                "GATEWAY_REQUEST_BODY_TIMEOUT_SECONDS", DEFAULT_REQUEST_BODY_TIMEOUT_SECONDS
+            ),
         )
