@@ -82,6 +82,9 @@ The pilot exposes `GET /healthz` and authenticated `GET`/`POST /api/*` routes.
 Set `BOOK_API_GATEWAY_TOKEN`, `UPSTREAM_BASE_URL`, and (when the upstream is
 not loopback) `UPSTREAM_ALLOWED_HOSTS` before starting
 `PYTHONPATH=src python3 -m book_api_gateway.server`.
+With `SENTRY_DSN` set, unhandled exceptions and gateway-made 5xx responses also go to Sentry
+through a standard-library sender that carries no request data
+([ADR-0007](docs/diagrams/08-adr/ADR-0007-stdlib-sentry-reporter.md)); unset, nothing is sent.
 The complete endpoint and security inventory is in [`API.md`](API.md).
 
 ## Migration gate
