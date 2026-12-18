@@ -73,6 +73,7 @@ inventory), set the mode back to `report`, or remove the route. No step deletes 
   over 24 h by 401/403/429/4xx/5xx from Cloudflare analytics of the gateway host, read-only token
   `GATEWAY_REPORT_CF_TOKEN` (Infisical `/cloudflare`). `ALERT` when 5xx > 2 % and at least 5.
 - Uptime: `api-gateway` probed every 5 minutes by the same monitor.
+- Errors (ADR-0007): with `SENTRY_DSN` set, each unhandled exception and each 5xx the gateway makes itself goes to Sentry project `platform-api-gateway` (stdlib sender, at most 30 events a minute); the event holds no request data. Unset, nothing is sent.
 
 ## 4. Security
 

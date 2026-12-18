@@ -14,7 +14,7 @@ repo นี้คือ **edge API gateway** ของ Book Platform: Python sta
 | 05 | C4 Context | done | [05-c4-context.md](05-c4-context.md) | `routes.json`, `API.md`, `contract.json`, uptime-worker `targets.ts` |
 | 06 | C4 Container | done | [06-c4-container.md](06-c4-container.md) | `Dockerfile`, `.railway/railway.ts`, `src/` |
 | 07 | C4 Component | done | [07-c4-component.md](07-c4-component.md) | `src/book_api_gateway/*.py`, `scripts/` |
-| 08 | ADRs | done (6) | [08-adr/](08-adr/) | `Dockerfile`, specs, `jwt_verify.py`, `routes.py`, `assertion.py`, `PRODUCT.md` |
+| 08 | ADRs | done (7) | [08-adr/](08-adr/) | `Dockerfile`, specs, `jwt_verify.py`, `routes.py`, `assertion.py`, `sentry.py`, `PRODUCT.md` |
 | 09 | ERD | done (config + in-memory; no DB) | [09-erd.md](09-erd.md) | `routes.json`, `routes.py`, `jwt_verify.py`, `limiter.py`, `assertion.py` |
 | 10 | Sequences | done (4) | [10-sequences.md](10-sequences.md) | `edge.py`, `jwt_verify.py`, `assertion.py` |
 | 11 | State machines | done (4) | [11-state-machines.md](11-state-machines.md) | `jwt_verify.py`, `limiter.py`, SPEC-002, `contract.json` |
@@ -36,8 +36,9 @@ repo นี้คือ **edge API gateway** ของ Book Platform: Python sta
 - [ADR-0002](08-adr/ADR-0002-railway-behind-cloudflare-origin-lock.md) Railway หลัง Cloudflare + origin-lock header
 - [ADR-0003](08-adr/ADR-0003-pass-through-rs256-verification.md) ตรวจ RS256 ที่ edge แล้วส่ง token ต่อ
 - [ADR-0004](08-adr/ADR-0004-committed-route-table-from-registry.md) Route table ที่ generate จาก registry แล้ว commit
-- [ADR-0005](08-adr/ADR-0005-stdout-telemetry-no-sentry.md) Telemetry บน stdout แทน Sentry
+- [ADR-0005](08-adr/ADR-0005-stdout-telemetry-no-sentry.md) Telemetry บน stdout แทน Sentry (superseded by ADR-0007)
 - [ADR-0006](08-adr/ADR-0006-gateway-assertion-hmac.md) Gateway assertion HMAC ด้วย key ต่อ system
+- [ADR-0007](08-adr/ADR-0007-stdlib-sentry-reporter.md) Sentry แบบเลือกเปิดได้ ส่งด้วย stdlib (`urllib`)
 
 ## Related docs (reused, not copied)
 

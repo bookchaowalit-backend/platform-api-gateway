@@ -13,8 +13,8 @@ gateway อยู่หน้า service ทุกตัวของ registry; d
 - `Dockerfile`: "Standard library only: no dependency install step (SPEC-001 R8)"; ไม่มี `pip install`
 - `.github/workflows/check.yml`: `install-command: "true"`
 - `src/book_api_gateway/jwt_verify.py` (`rs256_valid`, `SHA256_PREFIX`)
-- `docs/specs/001-edge-gateway.md` R8; `PRODUCT.md` (Sentry waiver: no sentry-sdk)
+- `docs/specs/001-edge-gateway.md` R8; `PRODUCT.md` (Sentry: no sentry-sdk, stdlib sender)
 
 ## Consequences
-- ไม่มี Sentry SDK → error ดูจาก stdout telemetry ใน Railway logs (ดู ADR-0005)
+- ไม่มี Sentry SDK → error ส่ง Sentry ผ่าน sender ที่เขียนด้วย `urllib` (ดู ADR-0007, แทน ADR-0005) และยังอยู่ใน stdout telemetry ใน Railway logs
 - `scripts/generate_routes.py` ต้องใช้ PyYAML เฉพาะ local tooling
