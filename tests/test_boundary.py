@@ -26,13 +26,14 @@ from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from jwt_fixtures import TestKey, claims
+from test_edge import SECRET, Upstream
+
 from book_api_gateway.config import GatewayConfig
 from book_api_gateway.edge import EdgeSettings
 from book_api_gateway.jwt_verify import KEYS_TTL_SECONDS, IssuerKeys, TokenVerifier
 from book_api_gateway.routes import Route
 from book_api_gateway.server import create_server
-from jwt_fixtures import TestKey, claims
-from test_edge import SECRET, Upstream
 
 ISS = "https://issuer.test"
 GENERATED_ID = re.compile(r"[0-9a-f]{32}")
