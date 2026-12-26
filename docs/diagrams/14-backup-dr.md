@@ -22,7 +22,7 @@ flowchart LR
 
 | Item | Reality |
 |---|---|
-| Backup workflow | ไม่มี (ไม่จำเป็นสำหรับ DB) — repo มีแค่ `.github/workflows/check.yml` |
+| Backup workflow | ไม่มี (ไม่จำเป็นสำหรับ DB) — repo มีแค่ `.github/workflows/ci.yml` และ `.github/workflows/check.yml` |
 | Rollback ของ gateway | Railway deployments มี `canRollback: true` (14 deployments, 2026-11-03, Railway API) |
 | Rollback ของ consumer | `contract.json` `migration.rollback`: point the consumer back at the direct registry URL |
 | Secrets | Infisical `/platform-api-gateway` + Railway variable (ops record) |
