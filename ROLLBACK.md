@@ -33,7 +33,11 @@ The consumer no longer gets the gateway's rate limit, path checks or telemetry.
 
 ## Option 2: keep the gateway and forward to the control plane
 
-Use this only for routes the control plane serves without a token. The gateway never forwards
+`UPSTREAM_BASE_URL` is one setting for all of `/api/*`, so this moves every pilot consumer at once.
+First check every `/api/*` route in use: the control plane must serve each one, without a token. If
+any route fails that check, use option 1 for the consumers that need to go back.
+
+The token rule exists because the gateway never forwards
 `Authorization`, so a guarded route answers 401 upstream and the consumer sees
 502 `upstream unavailable`. The pilot also rejects query strings and allows only `GET` and `POST`.
 
@@ -44,8 +48,7 @@ Use this only for routes the control plane serves without a token. The gateway n
 3. Keep `BOOK_API_GATEWAY_TOKEN` set. Without it `/api/*` answers 503.
 4. Restart the gateway; it reads these settings only at startup. Consumers change nothing.
 
-`UPSTREAM_BASE_URL` is one setting for all of `/api/*`, so this moves every pilot consumer at once.
-It does not affect `/v1/*`.
+This does not affect `/v1/*`.
 
 To undo either option, restore the previous values and restart.
 

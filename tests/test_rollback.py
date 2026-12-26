@@ -50,6 +50,10 @@ class NamedService(ThreadingHTTPServer):
 
 
 class RollbackTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # urllib reads this on every request, in the client and in the gateway: loopback never uses a proxy.
+        self.enterContext(mock.patch.dict(os.environ, {"no_proxy": "*"}))
+
     def start(self, server: ThreadingHTTPServer) -> str:
         start_server(server)
         self.addCleanup(server.server_close)
