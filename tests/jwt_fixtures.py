@@ -18,7 +18,8 @@ def b64url(data: bytes) -> str:
 class TestKey:
     def __init__(self, kid: str = "k1") -> None:
         self.kid = kid
-        self.dir = Path(tempfile.mkdtemp())
+        self._temp = tempfile.TemporaryDirectory()  # removed with the key, at the latest when the tests end
+        self.dir = Path(self._temp.name)
         self.path = self.dir / "key.pem"
         subprocess.run(
             ["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", self.path],

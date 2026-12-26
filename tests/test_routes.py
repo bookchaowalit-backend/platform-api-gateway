@@ -85,7 +85,9 @@ class Generate(unittest.TestCase):  # AC7
 
 class Load(unittest.TestCase):
     def write(self, routes):
-        path = Path(tempfile.mkdtemp()) / "routes.json"
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "routes.json"
         path.write_text(json.dumps({"routes": routes}))
         return path
 
@@ -99,7 +101,9 @@ class Load(unittest.TestCase):
 
 class Limits(unittest.TestCase):
     def write(self, table):
-        path = Path(tempfile.mkdtemp()) / "routes.json"
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "routes.json"
         path.write_text(json.dumps(table))
         return path
 
