@@ -1,7 +1,7 @@
 # 04 — Traceability (RTM)
 
 Requirement จาก `docs/specs/001-edge-gateway.md` (SPEC-001) และ `docs/specs/002-gateway-assertion.md` (SPEC-002) ↔ code ↔ test ↔ release
-Release ของทุกแถวเหมือนกัน: CI `.github/workflows/ci.yml` (job `contract`) และ `.github/workflows/check.yml` (job `security`, `image`) บน push แล้ว deploy ด้วย Railway CLI (`railway up`, ไม่ผูกกับ CI — ดู [18](18-git-release-workflow.md))
+Release ของทุกแถวเหมือนกัน: CI `.github/workflows/ci.yml` (job `contract`, `security`, `image`) บน push แล้ว deploy ด้วย Railway CLI (`railway up`, ไม่ผูกกับ CI — ดู [18](18-git-release-workflow.md))
 
 ```mermaid
 flowchart LR
@@ -36,7 +36,7 @@ flowchart LR
 | BOO-147 gate | webhook provider map | `fixtures/gates/*.json` | `test_webhook_provider_map.py` |
 | Pilot `/api/*` | ROUTE_ACCESS matrix, hardening | `server.py` | `test_route_access.py`, `test_gateway.py` |
 
-Sources: `docs/specs/001-edge-gateway.md`, `docs/specs/002-gateway-assertion.md`, `src/book_api_gateway/*.py`, `tests/*.py`, `.github/workflows/ci.yml`, `.github/workflows/check.yml`, `docs/gates/BOO-147-webhook-provider-map.md`, ops record: api-gateway-edge (2026-11-03)
+Sources: `docs/specs/001-edge-gateway.md`, `docs/specs/002-gateway-assertion.md`, `src/book_api_gateway/*.py`, `tests/*.py`, `.github/workflows/ci.yml`, `docs/gates/BOO-147-webhook-provider-map.md`, ops record: api-gateway-edge (2026-11-03)
 
 ## Open questions
 

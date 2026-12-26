@@ -1,16 +1,15 @@
 # 15 — CI/CD pipeline
 
-สอง workflow: `.github/workflows/ci.yml` (`CI`: job `contract`) และ `.github/workflows/check.yml` (`Check`: job `security`, `image`) เรียก reusable workflows ของ `bookchaowalit/platform-ci-workflows` แบบ pin SHA (`ci-python.yml` @ `87dc5e1c`, v1.1.1) บน GitHub-hosted runners (public repo)
+push และ pull request ใช้ workflow เดียว: `.github/workflows/ci.yml` (`CI`: job `contract`, `security`, `image`); `.github/workflows/check.yml` (`Check`) ใช้รัน scan ซ้ำด้วยมือเท่านั้น (`workflow_dispatch`) ทั้งคู่เรียก reusable workflows ของ `bookchaowalit/platform-ci-workflows` แบบ pin SHA (`ci-python.yml` @ `87dc5e1c`, v1.1.1) บน GitHub-hosted runners (public repo)
 **ไม่มี CD job**: deploy เป็น Railway CLI upload ด้วยมือ (`railway up`, ดู [16](16-deployment.md))
 
 ```mermaid
 flowchart TD
-  T["Triggers: push any branch, pull_request, workflow_dispatch"] --> CI["ci.yml: concurrency per ref, per commit on main"]
-  T --> CC["check.yml: concurrency per ref, per commit on main"]
+  T["Triggers: push any branch, pull_request, workflow_dispatch"] --> CI["ci.yml: concurrency ci-ref, cancel in progress"]
   CI --> C311["contract: ci-python, Python 3.11"]
   CI --> C312["contract: ci-python, Python 3.12"]
-  CC --> SEC["security: security.yml"]
-  CC --> IMG["image: image-scan.yml"]
+  CI --> SEC["security: security.yml"]
+  CI --> IMG["image: image-scan.yml"]
   subgraph CP["ci-python steps"]
     S1["Checkout"] --> S2["Set up uv and Python"] --> S3["Install: true, stdlib only"] --> S4["Lint: Ruff"] --> S5["Test: bash scripts/check.sh"]
   end

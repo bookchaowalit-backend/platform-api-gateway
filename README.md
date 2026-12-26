@@ -57,8 +57,7 @@ confirms that the README and [`API.md`](API.md) agree with the contract, and
 runs the unit tests: routing/authentication behavior, path and request-body
 hardening, rate limiting, upstream timeout handling, and telemetry redaction.
 GitHub Actions runs the same command on every push and pull request
-(`.github/workflows/ci.yml`); the security and image scans run in
-`.github/workflows/check.yml`. Planned work is tracked in
+(`.github/workflows/ci.yml`), together with the security and image scans. Planned work is tracked in
 [`docs/UPGRADE-PLAN.md`](docs/UPGRADE-PLAN.md).
 It uses only loopback fixtures and does not claim deployment, provider
 connectivity, data migration, or production readiness.
