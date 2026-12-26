@@ -56,12 +56,13 @@ class RollbackTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         return f"http://127.0.0.1:{server.server_port}"
 
-    def start_gateway(self, upstream: str) -> str:
+    def start_gateway(self, upstream: str, port: int = 0) -> str:
         """Start a gateway the way a restart does: from the environment ROLLBACK.md documents."""
         env = {"BOOK_API_GATEWAY_TOKEN": "test-gateway", "UPSTREAM_BASE_URL": upstream}
         with mock.patch.dict(os.environ, env, clear=True):
             config = GatewayConfig.from_env()
-        return self.start(create_server(config, telemetry_sink=lambda _event: None))
+        self.gateway = create_server(config, port=port, telemetry_sink=lambda _event: None)
+        return self.start(self.gateway)
 
     def test_consumer_bypasses_a_stopped_gateway(self) -> None:
         control_plane = NamedService("control-plane", CONTROL_PLANE_AUTH["Authorization"])
@@ -84,11 +85,14 @@ class RollbackTests(unittest.TestCase):
     def test_upstream_setting_forwards_to_the_control_plane(self) -> None:
         new_service = NamedService("new-service")
         control_plane = NamedService("control-plane")
-        before = self.start_gateway(self.start(new_service))
-        self.assertEqual(call(before + PATH, headers=GATEWAY_AUTH)[2]["served_by"], "new-service")
+        consumer_url = self.start_gateway(self.start(new_service)) + PATH
+        self.assertEqual(call(consumer_url, headers=GATEWAY_AUTH)[2]["served_by"], "new-service")
 
-        after = self.start_gateway(self.start(control_plane))
-        status, _headers, payload = call(after + PATH, headers=GATEWAY_AUTH)
+        port = self.gateway.server_port
+        self.gateway.shutdown()
+        self.gateway.server_close()
+        self.start_gateway(self.start(control_plane), port=port)
+        status, _headers, payload = call(consumer_url, headers=GATEWAY_AUTH)
 
         self.assertEqual((status, payload["served_by"]), (200, "control-plane"))
         self.assertEqual(control_plane.paths, [PATH])
@@ -104,13 +108,22 @@ class RollbackTests(unittest.TestCase):
         self.assertEqual((status, payload["error"]), (502, "upstream unavailable"))
         self.assertEqual(control_plane.paths, [PATH])
 
-    def test_remote_control_plane_must_be_allow_listed(self) -> None:
-        env = {"UPSTREAM_BASE_URL": "https://control-plane.example"}
-        with mock.patch.dict(os.environ, env, clear=True), self.assertRaises(ConfigError):
-            GatewayConfig.from_env()
-        env["UPSTREAM_ALLOWED_HOSTS"] = "control-plane.example"
-        with mock.patch.dict(os.environ, env, clear=True):
-            self.assertEqual(GatewayConfig.from_env().upstream_base_url, env["UPSTREAM_BASE_URL"])
+    def test_control_plane_host_must_be_allow_listed(self) -> None:
+        remote, loopback = "https://control-plane.example", "http://127.0.0.1:9000"
+        for url, hosts, accepted in (
+            (remote, "", False),
+            (remote, "control-plane.example", True),
+            (loopback, "", True),
+            (loopback, "new-service.example", False),  # an explicit list replaces the loopback default
+            (loopback, "new-service.example,127.0.0.1", True),
+        ):
+            env = {"UPSTREAM_BASE_URL": url, "UPSTREAM_ALLOWED_HOSTS": hosts}
+            with self.subTest(url=url, hosts=hosts), mock.patch.dict(os.environ, env, clear=True):
+                if accepted:
+                    self.assertEqual(GatewayConfig.from_env().upstream_base_url, url)
+                else:
+                    with self.assertRaises(ConfigError):
+                        GatewayConfig.from_env()
 
 
 if __name__ == "__main__":
