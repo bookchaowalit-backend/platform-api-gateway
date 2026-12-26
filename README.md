@@ -90,3 +90,4 @@ Before activating a remote or changing a consumer, add sanitized fixtures for
 success, duplicate delivery, timeout and provider failure; prove tenant/privacy
 isolation; compare the old and new contract; and rehearse rollback on a
 disposable state store. Record the evidence in the parent platform registry.
+The way back from the `/api/*` pilot to the control plane is in [`ROLLBACK.md`](ROLLBACK.md).

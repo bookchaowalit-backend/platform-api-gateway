@@ -39,7 +39,8 @@ local pilot token, has one upstream, and has no shadow-parity evidence against
 
 ### P2
 
-- Rollback-route drill documentation.
+- Rollback-route drill documentation: done offline ([`ROLLBACK.md`](../ROLLBACK.md),
+  `tests/test_rollback.py`); a drill against a running control plane is still open.
 - Cache the `/readyz` probe result for a second or two so an aggressive
   orchestrator cannot turn readiness checks into upstream connection load.
 
