@@ -5,8 +5,8 @@
 
 ```mermaid
 flowchart TD
-  T["Triggers: push any branch, pull_request, workflow_dispatch"] --> CI["ci.yml: concurrency ci-ref, cancel in progress"]
-  T --> CC["check.yml: concurrency check-ref, cancel in progress"]
+  T["Triggers: push any branch, pull_request, workflow_dispatch"] --> CI["ci.yml: concurrency per ref, per commit on main"]
+  T --> CC["check.yml: concurrency per ref, per commit on main"]
   CI --> C311["contract: ci-python, Python 3.11"]
   CI --> C312["contract: ci-python, Python 3.12"]
   CC --> SEC["security: security.yml"]

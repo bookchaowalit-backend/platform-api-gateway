@@ -9,7 +9,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # One group per commit on main: a newer push must not cancel this run while check.yml passes,
+  # because Railway's Wait for CI may not treat a cancelled workflow as a failure.
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:
