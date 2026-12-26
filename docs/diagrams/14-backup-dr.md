@@ -28,7 +28,7 @@ flowchart LR
 | Secrets | Infisical `/platform-api-gateway` + Railway variable (ops record) |
 | Cloudflare config | อธิบายใน `API.md` แต่ไม่มี IaC/export |
 | RTO / RPO | **not defined** (ไม่มีใน PRODUCT.md, SPEC หรือ UPGRADE-PLAN); RPO ไม่เกี่ยวเพราะไม่มีข้อมูล |
-| DR drill | UPGRADE-PLAN P2 "Rollback-route drill documentation" ยังเปิด |
+| DR drill | Rollback ของ `/api/*` pilot: `ROLLBACK.md` + `tests/test_rollback.py` (loopback เท่านั้น); drill กับ control plane จริงยังเปิด |
 
 Sources: `contract.json`, `.railway/railway.ts`, `Dockerfile`, `API.md`, `docs/UPGRADE-PLAN.md`, `.github/workflows/check.yml`, Railway `list-deployments` project `platform-api-gateway` (2026-11-03), ops record: api-gateway-edge (2026-11-03)
 
