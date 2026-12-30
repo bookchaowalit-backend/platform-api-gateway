@@ -22,7 +22,7 @@ flowchart LR
 
 | Item | Reality |
 |---|---|
-| Backup workflow | ไม่มี (ไม่จำเป็นสำหรับ DB) — repo มีแค่ `.github/workflows/ci.yml` และ `.github/workflows/check.yml` |
+| Backup workflow | ไม่มี (ไม่จำเป็นสำหรับ DB) — repo มีแค่ `.github/workflows/ci.yml` |
 | Rollback ของ gateway | Railway deployments มี `canRollback: true` (14 deployments, 2026-11-03, Railway API) |
 | Rollback ของ consumer | `contract.json` `migration.rollback`: point the consumer back at the direct registry URL |
 | Secrets | Infisical `/platform-api-gateway` + Railway variable (ops record) |
@@ -30,7 +30,7 @@ flowchart LR
 | RTO / RPO | **not defined** (ไม่มีใน PRODUCT.md, SPEC หรือ UPGRADE-PLAN); RPO ไม่เกี่ยวเพราะไม่มีข้อมูล |
 | DR drill | UPGRADE-PLAN P2 "Rollback-route drill documentation" ยังเปิด |
 
-Sources: `contract.json`, `.railway/railway.ts`, `Dockerfile`, `API.md`, `docs/UPGRADE-PLAN.md`, `.github/workflows/check.yml`, Railway `list-deployments` project `platform-api-gateway` (2026-11-03), ops record: api-gateway-edge (2026-11-03)
+Sources: `contract.json`, `.railway/railway.ts`, `Dockerfile`, `API.md`, `docs/UPGRADE-PLAN.md`, `.github/workflows/ci.yml`, Railway `list-deployments` project `platform-api-gateway` (2026-11-03), ops record: api-gateway-edge (2026-11-03)
 
 ## Open questions
 

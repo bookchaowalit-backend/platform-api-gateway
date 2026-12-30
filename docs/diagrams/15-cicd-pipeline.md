@@ -1,6 +1,6 @@
 # 15 — CI/CD pipeline
 
-push และ pull request ใช้ workflow เดียว: `.github/workflows/ci.yml` (`CI`: job `contract`, `security`, `image`); `.github/workflows/check.yml` (`Check`) ใช้รัน scan ซ้ำด้วยมือเท่านั้น (`workflow_dispatch`) ทั้งคู่เรียก reusable workflows ของ `bookchaowalit/platform-ci-workflows` แบบ pin SHA (`ci-python.yml` @ `87dc5e1c`, v1.1.1) บน GitHub-hosted runners (public repo)
+push และ pull request ใช้ workflow เดียว: `.github/workflows/ci.yml` (`CI`: job `contract`, `security`, `image`) และสั่งรันซ้ำด้วยมือได้ (`workflow_dispatch`) เรียก reusable workflows ของ `bookchaowalit/platform-ci-workflows` แบบ pin SHA (`ci-python.yml` @ `87dc5e1c`, v1.1.1) บน GitHub-hosted runners (public repo)
 **ไม่มี CD job**: deploy เป็น Railway CLI upload ด้วยมือ (`railway up`, ดู [16](16-deployment.md))
 
 ```mermaid
@@ -36,7 +36,7 @@ flowchart TD
 
 สถานะจริง ณ 2026-11-03 16:28 UTC: 4 run ล่าสุดบน `main` **failure** ที่ขั้น Ruff — `scripts/assertion_key.py`: `EXE001 Shebang is present but file is not executable`, `RUF100 Unused noqa directive` (2 บรรทัด) ส่วน security jobs ผ่าน
 
-Sources: `.github/workflows/ci.yml`, `.github/workflows/check.yml`, `scripts/check.sh`, platform-ci-workflows `.github/workflows/ci-python.yml` @ `87dc5e1c` (step names), `gh run list -R bookchaowalit-backend/platform-api-gateway`, `gh run view --log-failed` (latest main run)
+Sources: `.github/workflows/ci.yml`, `scripts/check.sh`, platform-ci-workflows `.github/workflows/ci-python.yml` @ `87dc5e1c` (step names), `gh run list -R bookchaowalit-backend/platform-api-gateway`, `gh run view --log-failed` (latest main run)
 
 ## Open questions
 
