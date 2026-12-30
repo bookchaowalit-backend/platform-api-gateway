@@ -1,14 +1,15 @@
 # 15 — CI/CD pipeline
 
-workflow เดียว: `.github/workflows/check.yml` (`Check`) เรียก reusable workflows ของ `bookchaowalit/platform-ci-workflows` pin SHA `87dc5e1c` (v1.1.1) บน GitHub-hosted runners (public repo)
+push และ pull request ใช้ workflow เดียว: `.github/workflows/ci.yml` (`CI`: job `contract`, `security`, `image`) และสั่งรันซ้ำด้วยมือได้ (`workflow_dispatch`) เรียก reusable workflows ของ `bookchaowalit/platform-ci-workflows` แบบ pin SHA (`ci-python.yml` @ `87dc5e1c`, v1.1.1) บน GitHub-hosted runners (public repo)
 **ไม่มี CD job**: deploy เป็น Railway CLI upload ด้วยมือ (`railway up`, ดู [16](16-deployment.md))
 
 ```mermaid
 flowchart TD
-  T["Triggers: push any branch, pull_request, workflow_dispatch"] --> CC["concurrency check-ref, cancel in progress"]
-  CC --> C311["contract: ci-python, Python 3.11"]
-  CC --> C312["contract: ci-python, Python 3.12"]
-  CC --> SEC["security: security.yml"]
+  T["Triggers: push any branch, pull_request, workflow_dispatch"] --> CI["ci.yml: concurrency ci-ref, cancel in progress"]
+  CI --> C311["contract: ci-python, Python 3.11"]
+  CI --> C312["contract: ci-python, Python 3.12"]
+  CI --> SEC["security: security.yml"]
+  CI --> IMG["image: image-scan.yml"]
   subgraph CP["ci-python steps"]
     S1["Checkout"] --> S2["Set up uv and Python"] --> S3["Install: true, stdlib only"] --> S4["Lint: Ruff"] --> S5["Test: bash scripts/check.sh"]
   end
@@ -27,6 +28,7 @@ flowchart TD
   SEC --> SS
   CHK --> RES{"All green?"}
   SS --> RES
+  IMG --> RES
   RES -.->|"no gate to deploy"| DEP["Manual: railway up git archive main"]
 ```
 
@@ -34,7 +36,7 @@ flowchart TD
 
 สถานะจริง ณ 2026-11-03 16:28 UTC: 4 run ล่าสุดบน `main` **failure** ที่ขั้น Ruff — `scripts/assertion_key.py`: `EXE001 Shebang is present but file is not executable`, `RUF100 Unused noqa directive` (2 บรรทัด) ส่วน security jobs ผ่าน
 
-Sources: `.github/workflows/check.yml`, `scripts/check.sh`, platform-ci-workflows `.github/workflows/ci-python.yml` @ `87dc5e1c` (step names), `gh run list -R bookchaowalit-backend/platform-api-gateway`, `gh run view --log-failed` (latest main run)
+Sources: `.github/workflows/ci.yml`, `scripts/check.sh`, platform-ci-workflows `.github/workflows/ci-python.yml` @ `87dc5e1c` (step names), `gh run list -R bookchaowalit-backend/platform-api-gateway`, `gh run view --log-failed` (latest main run)
 
 ## Open questions
 
