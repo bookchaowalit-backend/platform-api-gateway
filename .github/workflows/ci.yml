@@ -1,5 +1,7 @@
-name: Check
+name: CI
 
+# Every deployment-blocking job stays in this one workflow: Railway's Wait for CI may let a commit
+# deploy when one workflow is cancelled and another passes.
 on:
   push:
   pull_request:
@@ -9,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

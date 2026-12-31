@@ -11,7 +11,7 @@ gateway อยู่หน้า service ทุกตัวของ registry; d
 
 ## Evidence
 - `Dockerfile`: "Standard library only: no dependency install step (SPEC-001 R8)"; ไม่มี `pip install`
-- `.github/workflows/check.yml`: `install-command: "true"`
+- `.github/workflows/ci.yml`: `install-command: "true"`
 - `src/book_api_gateway/jwt_verify.py` (`rs256_valid`, `SHA256_PREFIX`)
 - `docs/specs/001-edge-gateway.md` R8; `PRODUCT.md` (Sentry waiver: no sentry-sdk)
 

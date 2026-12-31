@@ -28,7 +28,7 @@ flowchart LR
   E -.- E1["manual parity sweeps recorded in contract.migration"]
 ```
 
-Sources: `tests/*.py` (test names from `grep "def test_"`), `scripts/check.sh`, `.github/workflows/check.yml`, `contract.json` (`migration.shadow_parity`)
+Sources: `tests/*.py` (test names from `grep "def test_"`), `scripts/check.sh`, `.github/workflows/ci.yml`, `contract.json` (`migration.shadow_parity`)
 
 ## Open questions
 
