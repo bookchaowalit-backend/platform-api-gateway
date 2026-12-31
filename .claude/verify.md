@@ -13,6 +13,19 @@ bash scripts/check.sh
 Standard library only; tests use loopback fixtures, no network or database. There is no coverage
 gate: changed logic needs its own test.
 
+## Property and mutation tests
+
+`tests/test_properties.py` runs with the other tests: hundreds of generated inputs per rule, each
+from a seeded `random.Random`, so a failure names its case.
+
+Mutation testing is run by hand, not in CI. It changes the four files that decide who gets through
+(`jwt_verify`, `assertion`, `limiter`, `edge`) one change at a time, so use a clean checkout that
+nothing else is running in; `uvx` fetches cosmic-ray, the service keeps no dependency.
+
+```bash
+python3 scripts/mutation.py            # or name one file: python3 scripts/mutation.py limiter
+```
+
 ## End to end
 
 Run as one script. Fake test values only: the issuer is never contacted (no request here reaches

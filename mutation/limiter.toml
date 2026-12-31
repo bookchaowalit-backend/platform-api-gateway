@@ -1,0 +1,13 @@
+# cosmic-ray: how many requests one caller, and one system, may hold
+[cosmic-ray]
+module-path = "src/book_api_gateway/limiter.py"
+timeout = 90.0
+excluded-modules = []
+test-command = "python3 -B -m unittest -f test_properties test_gateway test_edge"
+
+[cosmic-ray.distributor]
+name = "local"
+
+[cosmic-ray.filters.operators-filter]
+# "X | None" in annotations is never run (postponed annotations), so changing it proves nothing.
+exclude-operators = ["core/ReplaceBinaryOperator_BitOr_.*"]
