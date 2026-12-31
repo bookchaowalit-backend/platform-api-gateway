@@ -98,4 +98,4 @@ local pilot token, has one upstream, and has no shadow-parity evidence against
   response flush).
 - Contract: registry-aligned `source_paths`, `migration_gates`, `interfaces`;
   JSON schema validation in `scripts/check.py`; `tests/test_contract_check.py`;
-  `.github/workflows/check.yml`; `API.md` error table.
+  `.github/workflows/ci.yml`; `API.md` error table.
