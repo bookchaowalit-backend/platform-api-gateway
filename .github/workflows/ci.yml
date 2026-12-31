@@ -28,7 +28,7 @@ jobs:
       format-check: false # follow-up: adopt ruff format
       typecheck-command: "" # follow-up: add [tool.mypy]
       test-command: bash scripts/check.sh
-      max-skipped: "2" # the two tests that need sibling checkouts of other repositories
+      max-skipped: "4" # tests that need documents or checkouts the runner does not have
 
   security:
     uses: bookchaowalit/platform-ci-workflows/.github/workflows/security.yml@5a8b543d5ea8ae6285fcaba8f557b1532003154a # v1.9.1
