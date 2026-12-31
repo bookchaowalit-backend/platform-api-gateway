@@ -1,0 +1,13 @@
+# cosmic-ray: who is let through, to which system, with which headers
+[cosmic-ray]
+module-path = "src/book_api_gateway/edge.py"
+timeout = 90.0
+excluded-modules = []
+test-command = "python3 -B -m unittest -f test_properties test_edge test_assertion test_boundary test_route_access"
+
+[cosmic-ray.distributor]
+name = "local"
+
+[cosmic-ray.filters.operators-filter]
+# "X | None" in annotations is never run (postponed annotations), so changing it proves nothing.
+exclude-operators = ["core/ReplaceBinaryOperator_BitOr_.*"]

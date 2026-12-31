@@ -1,0 +1,13 @@
+# cosmic-ray: the proof a service gets that a request came through the gateway
+[cosmic-ray]
+module-path = "src/book_api_gateway/assertion.py"
+timeout = 90.0
+excluded-modules = []
+test-command = "python3 -B -m unittest -f test_assertion test_properties"
+
+[cosmic-ray.distributor]
+name = "local"
+
+[cosmic-ray.filters.operators-filter]
+# "X | None" in annotations is never run (postponed annotations), so changing it proves nothing.
+exclude-operators = ["core/ReplaceBinaryOperator_BitOr_.*"]
