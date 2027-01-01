@@ -24,6 +24,7 @@ from .config import GatewayConfig
 from .edge import METHODS as EDGE_METHODS
 from .edge import EdgeSettings, handle_v1
 from .limiter import FixedWindowRateLimiter, UpstreamCapacity
+from .sentry import SentryReporter
 
 REQUEST_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 CONTENT_LENGTH_RE = re.compile(r"[0-9]{1,19}")
@@ -112,6 +113,8 @@ class GatewayState:
     auth_failure_limiter: FixedWindowRateLimiter | None = None
     # SPEC-001 /v1/<system>/… routes; None runs the pilot only.
     edge: EdgeSettings | None = None
+    # ADR-0007: optional Sentry reporter (SENTRY_DSN); None keeps error reporting off.
+    error_reporter: SentryReporter | None = None
     upstream_capacity: UpstreamCapacity = field(init=False)
 
     def __post_init__(self) -> None:
@@ -237,6 +240,9 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
         *,
         extra_headers: dict[str, str] | None = None,
     ) -> int:
+        if status >= 500:
+            # A fixed string from this code, never request data: what Sentry may see (ADR-0007).
+            self._gateway_error = error
         return self._send_json(status, {"error": error, "request_id": request_id}, request_id, extra_headers=extra_headers)
 
     def _authenticate(self, request_id: str) -> str | None:
@@ -457,11 +463,14 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
         self._system: str | None = None
         self._overload_scope: str | None = None
         self._body_consumed = False
+        self._gateway_error: str | None = None
+        unhandled: Exception | None = None
         try:
             self._dispatch(request_id)
-        except Exception:  # noqa: BLE001 - last-resort 500; details stay out of the response
+        except Exception as exc:  # noqa: BLE001 - last-resort 500; details stay out of the response
             # Keep unexpected implementation/configuration details out of the
             # response and out of telemetry. The request remains traceable by ID.
+            unhandled = exc
             self._error(500, "gateway error", request_id)
         finally:
             event: dict[str, Any] = {
@@ -482,6 +491,32 @@ class GatewayRequestHandler(BaseHTTPRequestHandler):
                 self.state.telemetry_sink(event)
             except Exception:  # noqa: BLE001, S110 - telemetry must never break a request
                 pass
+            self._report_error(unhandled)
+
+    def _report_error(self, unhandled: Exception | None) -> None:
+        """Send an unhandled exception or a gateway-made 5xx to Sentry (ADR-0007).
+
+        Only the route class, system id and status go with it as tags. A 5xx that an upstream
+        returned and the gateway passed through is the service's own error and is not sent.
+        """
+
+        reporter = self.state.error_reporter
+        if reporter is None:
+            return
+        route = self._route_class()
+        tags = {"route": route, "system": self._system, "status": self._last_status}
+        try:
+            if unhandled is not None:
+                reporter.capture_exception(unhandled, tags=tags)
+            elif self._gateway_error is not None and self._last_status >= 500:
+                reporter.capture_message(
+                    f"gateway {self._last_status}: {self._gateway_error}",
+                    tags=tags,
+                    fingerprint=["gateway-5xx", route, self._system or "-", str(self._last_status),
+                                 self._gateway_error],
+                )
+        except Exception:  # noqa: BLE001, S110 - reporting must never break a request
+            pass
 
     def _route_class(self) -> str:
         try:
@@ -532,6 +567,7 @@ def create_server(
     port: int = 0,
     telemetry_sink: TelemetrySink = _default_telemetry,
     edge: EdgeSettings | None = None,
+    error_reporter: SentryReporter | None = None,
 ) -> GatewayHTTPServer:
     """Create a gateway server without starting its serving thread."""
 
@@ -540,6 +576,7 @@ def create_server(
         limiter=FixedWindowRateLimiter(config.rate_limit_per_minute),
         telemetry_sink=telemetry_sink,
         edge=edge,
+        error_reporter=error_reporter,
     )
     return GatewayHTTPServer((host, port), state)
 
@@ -547,6 +584,7 @@ def create_server(
 def main() -> int:
     """Run the gateway as a local process using environment configuration."""
 
+    from . import sentry
     from .config import ConfigError
 
     try:
@@ -561,7 +599,9 @@ def main() -> int:
     except ValueError:
         print("configuration error: GATEWAY_PORT must be an integer", file=sys.stderr)
         return 2
-    server = create_server(config, host=host, port=port, edge=edge)
+    # Off unless SENTRY_DSN is set; logs "sentry: enabled for platform-api-gateway" once (ADR-0007).
+    error_reporter = sentry.from_env("platform-api-gateway", background=True)
+    server = create_server(config, host=host, port=port, edge=edge, error_reporter=error_reporter)
     print(f"book-api-gateway listening on {host}:{server.server_port}", file=sys.stderr)
     try:
         server.serve_forever()

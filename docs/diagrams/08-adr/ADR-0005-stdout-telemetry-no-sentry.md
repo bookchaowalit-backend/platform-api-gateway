@@ -1,6 +1,6 @@
 # ADR-0005 Redacted stdout telemetry instead of Sentry
 
-- Status: accepted (retro-documented)
+- Status: superseded by [ADR-0007](ADR-0007-stdlib-sentry-reporter.md) (2026-12-18): stdout telemetry stays; Sentry is added through a stdlib sender
 - Date: 2026-11-03 (`c998368`, PRODUCT.md waiver `8f9775a`)
 
 ## Decision

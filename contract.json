@@ -25,6 +25,7 @@
       "src/book_api_gateway/limiter.py",
       "src/book_api_gateway/jwt_verify.py",
       "src/book_api_gateway/assertion.py",
+      "src/book_api_gateway/sentry.py",
       "routes.json"
     ],
     "source_status": "implemented-in-this-repository"
