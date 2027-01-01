@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import threading
@@ -75,6 +76,16 @@ class Upstream(BaseHTTPRequestHandler):
             entered, release = hold
             entered.set()
             release.wait(timeout=2)
+        if self.path.startswith("/list") and self.headers.get("Accept-Encoding") == "gzip":
+            payload = gzip.compress(b'{"items":[]}')
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         status = 404 if self.path.startswith("/missing") else 201 if self.command == "POST" else 200
         payload = json.dumps({"path": self.path, "status": status}).encode()
         self.send_response(status)
@@ -218,6 +229,17 @@ class Edge(unittest.TestCase):
         self.assertNotIn("x-gateway-edge", rec["headers"])
         self.assertEqual(headers["ETag"], '"v1"')
         self.assertIsNone(headers.get("Set-Cookie"))
+
+    def test_a_compressed_answer_is_passed_on_only_to_a_caller_that_takes_it(self):
+        for accept in ("gzip", "br, GZIP;q=0.5"):
+            _, headers, body = self.call("/v1/tasks/list", token=self.good(), headers={"Accept-Encoding": accept})
+            self.assertEqual((headers["Content-Encoding"], headers["Vary"]), ("gzip", "Accept-Encoding"))
+            self.assertEqual(int(headers["Content-Length"]), len(body))
+            self.assertEqual(json.loads(gzip.decompress(body)), {"items": []})
+        for accept in ("identity", "gzip;q=0", "br"):
+            _, headers, body = self.call("/v1/tasks/list", token=self.good(), headers={"Accept-Encoding": accept})
+            self.assertIsNone(headers.get("Content-Encoding"))
+            self.assertEqual(json.loads(body)["path"], "/list")
 
     def test_ac1_upstream_errors_and_bodies_pass_through(self):
         status, _, body = self.call("/v1/habits/missing", token=self.good())

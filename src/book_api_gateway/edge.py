@@ -37,11 +37,21 @@ METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"})
 # the caller's own signed JWT that platform-data verifies separately from the service token.
 FORWARD_REQUEST = ("Authorization", "Accept", "Content-Type", "If-Match", "If-None-Match", "Idempotency-Key",
                    "X-Empire-Channel", "X-Correlation-Id", "X-Workspace-Authorization")
-FORWARD_RESPONSE = ("ETag", "Retry-After", "WWW-Authenticate")
+FORWARD_RESPONSE = ("ETag", "Retry-After", "WWW-Authenticate", "Content-Encoding", "Vary")
+REFUSED_RE = re.compile(r"q\s*=\s*0(\.0*)?\s*$", re.IGNORECASE)
 MAX_QUERY_CHARS = 2048
 CONTENT_LENGTH_RE = re.compile(r"[0-9]{1,19}")
 PUBLIC_OPENAPI = "/openapi.json"  # the only tokenless /v1/<system>/ path (GET/HEAD)
 IP_RE = re.compile(r"[0-9a-fA-F:.]{2,45}")
+
+
+def _takes_gzip(accept_encoding: str) -> bool:
+    """True when the caller names gzip and does not refuse it (`gzip;q=0`)."""
+    for item in accept_encoding.split(","):
+        name, _, weight = item.partition(";")
+        if name.strip().lower() == "gzip":
+            return not REFUSED_RE.search(weight)
+    return False
 
 
 @dataclass
@@ -226,6 +236,9 @@ def _proxy(h: GatewayRequestHandler, edge: EdgeSettings, route: Route, target: s
     limit_header = MAX_TOKEN_CHARS + 64
     names = ("Accept",) if public else FORWARD_REQUEST
     headers = {name: v for name in names if (v := _clean(h.headers.get(name), limit_header)) is not None}
+    if _takes_gzip(h.headers.get("Accept-Encoding", "")):
+        # The compressed body is passed on as it came and never unpacked here.
+        headers["Accept-Encoding"] = "gzip"
     headers["X-Request-ID"] = request_id
     data = body if body or h.command in {"POST", "PUT", "PATCH"} else None
     if data is not None and "Content-Type" not in headers:
