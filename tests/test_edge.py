@@ -231,12 +231,12 @@ class Edge(unittest.TestCase):
         self.assertIsNone(headers.get("Set-Cookie"))
 
     def test_a_compressed_answer_is_passed_on_only_to_a_caller_that_takes_it(self):
-        for accept in ("gzip", "br, GZIP;q=0.5"):
+        for accept in ("gzip", "br, GZIP;q=0.5", "*;q=1, identity;q=0"):
             _, headers, body = self.call("/v1/tasks/list", token=self.good(), headers={"Accept-Encoding": accept})
             self.assertEqual((headers["Content-Encoding"], headers["Vary"]), ("gzip", "Accept-Encoding"))
             self.assertEqual(int(headers["Content-Length"]), len(body))
             self.assertEqual(json.loads(gzip.decompress(body)), {"items": []})
-        for accept in ("identity", "gzip;q=0", "br"):
+        for accept in ("identity", "gzip;q=0, *"):
             _, headers, body = self.call("/v1/tasks/list", token=self.good(), headers={"Accept-Encoding": accept})
             self.assertIsNone(headers.get("Content-Encoding"))
             self.assertEqual(json.loads(body)["path"], "/list")

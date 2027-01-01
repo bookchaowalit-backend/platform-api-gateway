@@ -46,12 +46,10 @@ IP_RE = re.compile(r"[0-9a-fA-F:.]{2,45}")
 
 
 def _takes_gzip(accept_encoding: str) -> bool:
-    """True when the caller names gzip and does not refuse it (`gzip;q=0`)."""
-    for item in accept_encoding.split(","):
-        name, _, weight = item.partition(";")
-        if name.strip().lower() == "gzip":
-            return not REFUSED_RE.search(weight)
-    return False
+    """True when the caller names gzip, or else `*`, and does not refuse it (`gzip;q=0`)."""
+    named = {name.strip().lower(): not REFUSED_RE.search(weight)
+             for name, _, weight in (item.partition(";") for item in accept_encoding.split(","))}
+    return named.get("gzip", named.get("*", False))
 
 
 @dataclass
@@ -237,7 +235,8 @@ def _proxy(h: GatewayRequestHandler, edge: EdgeSettings, route: Route, target: s
     names = ("Accept",) if public else FORWARD_REQUEST
     headers = {name: v for name in names if (v := _clean(h.headers.get(name), limit_header)) is not None}
     if _takes_gzip(h.headers.get("Accept-Encoding", "")):
-        # The compressed body is passed on as it came and never unpacked here.
+        # The compressed body is passed on as it came and never unpacked here; the body limit, which
+        # protects this process's memory, counts the bytes that it holds.
         headers["Accept-Encoding"] = "gzip"
     headers["X-Request-ID"] = request_id
     data = body if body or h.command in {"POST", "PUT", "PATCH"} else None
@@ -275,6 +274,8 @@ def _proxy(h: GatewayRequestHandler, edge: EdgeSettings, route: Route, target: s
     if not h._upstream_body_complete(status, upstream_headers.get("Content-Length"), len(payload)):
         return h._error(502, "upstream response incomplete", request_id)
     extra = {name: v for name in FORWARD_RESPONSE if (v := _clean(upstream_headers.get(name))) is not None}
+    if len(codings := upstream_headers.get_all("Content-Encoding") or []) > 1:
+        extra["Content-Encoding"] = ", ".join(codings)  # every layer that is still on the body
     location = _clean(upstream_headers.get("Location"), 2048)
     if location and (rewritten := _rewrite_location(location, route, route.base_url + target)):
         extra["Location"] = rewritten
