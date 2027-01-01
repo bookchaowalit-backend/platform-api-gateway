@@ -32,7 +32,7 @@ flowchart LR
   CONS --> V1
   CONS --> OA
   PROBE --> HZ
-  V1 -->|"Authorization, Accept, Content-Type, If-Match, If-None-Match, Idempotency-Key, X-Empire-Channel, X-Correlation-Id, X-Workspace-Authorization, X-Request-ID, X-Gateway-Assertion"| SVC
+  V1 -->|"Authorization, Accept, Accept-Encoding (gzip), Content-Type, If-Match, If-None-Match, Idempotency-Key, X-Empire-Channel, X-Correlation-Id, X-Workspace-Authorization, X-Request-ID, X-Gateway-Assertion"| SVC
   OA -->|"Accept, X-Request-ID, X-Gateway-Assertion"| SVC
   V1 --> JWKS
   API -->|"Accept, Content-Type, conditionals, X-Request-ID, X-Authenticated-Subject"| PUP
